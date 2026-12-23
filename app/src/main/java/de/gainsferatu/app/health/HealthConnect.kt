@@ -2,6 +2,7 @@ package de.gainsferatu.app.health
 
 import android.content.Context
 import androidx.health.connect.client.HealthConnectClient
+import androidx.health.connect.client.aggregate.AggregateMetric
 import androidx.health.connect.client.aggregate.AggregationResult
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.ActiveCaloriesBurnedRecord
@@ -61,27 +62,13 @@ class HealthConnect(private val context: Context) : HealthGateway {
         val now = Instant.now()
         val range = TimeRangeFilter.between(from, now)
 
-        val metrics = buildSet {
-            if (may(StepsRecord::class)) add(StepsRecord.COUNT_TOTAL)
-            if (may(TotalCaloriesBurnedRecord::class)) add(TotalCaloriesBurnedRecord.ENERGY_TOTAL)
-        }
-        val stats = if (metrics.isEmpty()) {
-            emptyList()
+        val steps = if (may(StepsRecord::class)) perDay(StepsRecord.COUNT_TOTAL, firstDay) { it.toInt() } else emptyMap()
+        val kcal = if (may(TotalCaloriesBurnedRecord::class)) {
+            perDay(TotalCaloriesBurnedRecord.ENERGY_TOTAL, firstDay) { it.inKilocalories.roundToInt() }
         } else {
-            client.aggregateGroupByPeriod(
-                AggregateGroupByPeriodRequest(
-                    metrics,
-                    TimeRangeFilter.between(firstDay.atStartOfDay(), LocalDateTime.now()),
-                    Period.ofDays(1),
-                ),
-            ).map {
-                DayStat(
-                    day = it.startTime.toLocalDate().toEpochDay(),
-                    steps = it.result[StepsRecord.COUNT_TOTAL]?.toInt(),
-                    kcal = it.result[TotalCaloriesBurnedRecord.ENERGY_TOTAL]?.inKilocalories?.roundToInt(),
-                )
-            }.filter { it.steps != null || it.kcal != null }
+            emptyMap()
         }
+        val stats = (steps.keys + kcal.keys).sorted().map { DayStat(it, steps[it], kcal[it]) }
         return HealthSnapshot(
             from = from.toEpochMilli(),
             to = now.toEpochMilli(),
@@ -99,6 +86,19 @@ class HealthConnect(private val context: Context) : HealthGateway {
             workouts = if (may(ExerciseSessionRecord::class)) all(ExerciseSessionRecord::class, range).map { workout(it, ::may) } else emptyList(),
         )
     }
+
+    private suspend fun <T : Any> perDay(metric: AggregateMetric<T>, firstDay: LocalDate, convert: (T) -> Int): Map<Long, Int> =
+        client.aggregateGroupByPeriod(
+            AggregateGroupByPeriodRequest(
+                setOf(metric),
+                TimeRangeFilter.between(firstDay.atStartOfDay(), LocalDateTime.now()),
+                Period.ofDays(1),
+            ),
+        ).mapNotNull { day ->
+            // Ohne Messwerte rechnet Health Connect einen Grundumsatz mit Standardmaßen aus. Der hat keine Quelle und zählt nicht.
+            val value = day.result[metric]?.takeIf { day.result.dataOrigins.isNotEmpty() } ?: return@mapNotNull null
+            day.startTime.toLocalDate().toEpochDay() to convert(value)
+        }.toMap()
 
     private suspend fun workout(r: ExerciseSessionRecord, may: (KClass<out Record>) -> Boolean): WatchWorkout {
         val metrics = buildSet {
