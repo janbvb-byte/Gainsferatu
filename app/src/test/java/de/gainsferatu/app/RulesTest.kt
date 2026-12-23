@@ -54,6 +54,10 @@ class RulesTest {
         assertEquals(104.5, Rules.oneRepMax(LoggedSet(82.5, 8, 8))!!, 0.05)
         assertNull(Rules.oneRepMax(LoggedSet(60.0, 11, 8)))
         assertEquals(100.0, Rules.oneRepMax(LoggedSet(100.0, 1, 10))!!, 0.0)
+        assertEquals(7, Rules.strongerFrom(85.0, 6, 8, 104.5))
+        assertNull(Rules.strongerFrom(85.0, 6, 6, 104.5))
+        assertNull(Rules.strongerFrom(85.0, 7, 8, 104.5))
+        assertNull(Rules.strongerFrom(20.0, 12, 15, 30.0))
     }
 
     @Test

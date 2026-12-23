@@ -15,6 +15,12 @@ fun kgText(value: Double): String = DecimalFormat("0.##", symbols).format(value)
 
 fun oneDigit(value: Double): String = DecimalFormat("0.#", symbols).format(value)
 
+/** Änderung mit Vorzeichen, leer bei gerundet null. */
+fun signed(value: Double): String {
+    val text = oneDigit(kotlin.math.abs(value))
+    return if (text == "0") "" else (if (value < 0) "−" else "+") + text
+}
+
 fun thousands(value: Number): String = DecimalFormat("#,##0", symbols).format(value)
 
 fun parseNumber(text: String): Double? = text.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0 }

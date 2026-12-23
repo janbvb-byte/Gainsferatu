@@ -1,5 +1,7 @@
 package de.gainsferatu.app.ui
 
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -66,6 +68,7 @@ fun StatisticsScreen(vm: AppViewModel) {
             return@Column
         }
         if (exerciseId != null) ExerciseTrend(vm, exerciseId, trained) { chosen = it }
+        MaxList(vm, trained)
         data.standardPlan?.let { NextWeek(vm, it) }
         Week(vm)
         val sessions = remember(data.sessions) { data.sessions.sortedByDescending { it.startedAt } }
@@ -109,11 +112,11 @@ private fun ExerciseTrend(vm: AppViewModel, id: String, trained: List<String>, o
             }
         if (points.isNotEmpty()) Num("${oneDigit(points.last().value)} $unit", size = 52.sp, weight = FontWeight.SemiBold)
         if (points.isEmpty()) {
-            T("Für ein geschätztes Maximum brauche ich einen Satz mit höchstens 10 Wiederholungen.", size = 15.sp, color = C.Leise)
+            T("Für ein geschätztes 1RM brauche ich einen Satz mit höchstens 10 Wiederholungen.", size = 15.sp, color = C.Leise)
         } else {
             val normal = points.filter { !it.deload }
             val change = if (normal.size > 1) normal.last().value - normal.first().value else 0.0
-            val name = if (reps) "Bester Satz" else "Geschätztes Maximum"
+            val name = if (reps) "Bester Satz" else "1RM, geschätzt"
             T(
                 name + when {
                     change >= 0.05 -> ", ${oneDigit(change)} $unit mehr seit ${dayText(normal.first().at)}"
@@ -127,6 +130,57 @@ private fun ExerciseTrend(vm: AppViewModel, id: String, trained: List<String>, o
             }
         }
     }
+}
+
+/** 1RM aller Übungen mit Gewicht, meisttrainierte zuerst. */
+@Composable
+private fun MaxList(vm: AppViewModel, trained: List<String>) {
+    val data = vm.data
+    val rows = remember(data) {
+        val now = System.currentTimeMillis()
+        trained.filter { !data.exercise(it).timed }.mapNotNull { id -> Rules.maxTrend(Rules.past(data, id), now)?.let { id to it } }
+    }
+    if (rows.isEmpty()) return
+    var all by rememberSaveable { mutableStateOf(false) }
+    Card(gap = 8.dp, bottom = 8.dp) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Heading("1RM je Übung")
+            T("Bester Satz zuletzt, verglichen mit vor 4 Wochen", size = 15.sp, color = C.Leise)
+        }
+        Column {
+            rows.take(if (all) rows.size else SHOWN_MAX).forEach { (id, trend) ->
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 60.dp).clickable(onClickLabel = "Verlauf öffnen") { vm.open(Screen.ExerciseInfo(id, history = true)) }.padding(vertical = 6.dp),
+                    Arrangement.spacedBy(12.dp),
+                    Alignment.CenterVertically,
+                ) {
+                    T(data.exercise(id).name, Modifier.weight(1f), weight = FontWeight.Medium)
+                    Sparkline(trend.curve)
+                    Column(Modifier.widthIn(min = 72.dp), horizontalAlignment = Alignment.End) {
+                        Num("${oneDigit(trend.latest)} kg", size = 22.sp, weight = FontWeight.SemiBold)
+                        val change = trend.change?.let(::signed).orEmpty()
+                        if (change.isNotEmpty()) T("$change kg", size = 13.sp, color = C.Leise)
+                    }
+                }
+            }
+        }
+        if (rows.size > SHOWN_MAX) SmallButton(if (all) "Weniger zeigen" else "Alle ${rows.size} zeigen", Modifier.fillMaxWidth().padding(bottom = 12.dp)) { all = !all }
+    }
+}
+
+private const val SHOWN_MAX = 6
+
+@Composable
+private fun Sparkline(values: List<Double>) = Canvas(Modifier.size(58.dp, 28.dp)) {
+    if (values.size < 2) return@Canvas
+    val edge = 2.dp.toPx()
+    val low = values.min()
+    val span = (values.max() - low).takeIf { it > 0.01 }
+    val points = values.mapIndexed { i, v ->
+        val share = if (span == null) 0.5 else (v - low) / span
+        Offset(edge + (size.width - 2 * edge) * i / (values.size - 1), (size.height - edge - (size.height - 2 * edge) * share).toFloat())
+    }
+    points.zipWithNext { a, b -> drawLine(C.Lachs, a, b, 2.dp.toPx(), StrokeCap.Round) }
 }
 
 /** Empfehlungen für die nächste Woche. Angehakte Zeilen wandern mit einem Druck in den Plan. */
@@ -352,9 +406,17 @@ fun SummaryScreen(vm: AppViewModel, screen: Screen.Summary) {
             val done = s.exercises.filter { it.sets.isNotEmpty() }
             if (done.isNotEmpty()) {
                 Card(vertical = 8.dp) {
+                    val anyMax = done.any { !vm.data.exercise(it.exerciseId).timed && Rules.bestMax(it) != null }
+                    if (anyMax) {
+                        Row(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.spacedBy(12.dp)) {
+                            T("Bester Satz", Modifier.weight(1f), 13.sp, C.Leise)
+                            T("1RM", Modifier.width(56.dp), 13.sp, C.Leise, align = TextAlign.End)
+                        }
+                    }
                     done.forEach { log ->
                         val exercise = vm.data.exercise(log.exerciseId)
-                        val best = log.sets.filter { !it.failed && it.kind != SetKind.AUFWAERMEN }.maxWithOrNull(compareBy({ it.kg }, { it.reps }))
+                        val best = log.sets.filter { !it.failed && it.kind != SetKind.AUFWAERMEN }
+                            .maxWithOrNull(compareBy({ if (exercise.timed) 0.0 else Rules.oneRepMax(it) ?: 0.0 }, { it.kg }, { it.reps }))
                         val record = screen.records.any { it.exercise == exercise.name }
                         Row(
                             Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = "Verlauf öffnen") { vm.open(Screen.ExerciseInfo(exercise.id, history = true)) },
@@ -363,6 +425,10 @@ fun SummaryScreen(vm: AppViewModel, screen: Screen.Summary) {
                         ) {
                             T(exercise.name, Modifier.weight(1f), weight = FontWeight.Medium)
                             Num(best?.let { setText(exercise, it.kg, it.reps) } ?: "–", size = 20.sp, color = if (record) C.Text else C.Leise)
+                            if (anyMax) {
+                                val max = best?.takeIf { !exercise.timed }?.let(Rules::oneRepMax)
+                                Num(max?.let(::oneDigit) ?: "–", Modifier.width(56.dp), 20.sp, weight = FontWeight.SemiBold, align = TextAlign.End)
+                            }
                         }
                     }
                 }

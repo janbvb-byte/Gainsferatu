@@ -26,9 +26,15 @@ data class Suggestion(val kg: Double, val reps: Int, val reason: String)
 
 data class MaxStep(val label: String, val kg: Double, val reps: Int, val restSec: Int, val kind: SetKind)
 
+/** [curve] beginnt mit dem ältesten Wert. */
+data class MaxTrend(val latest: Double, val change: Double?, val curve: List<Double>)
+
 data class DeloadHint(val reasons: List<String>)
 
 object Rules {
+    /** Darüber wird die Schätzung zu ungenau. */
+    private const val MAX_REPS_FOR_1RM = 10
+
     fun date(ms: Long, zone: ZoneId = ZoneId.systemDefault()): LocalDate =
         Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()
 
@@ -39,10 +45,30 @@ object Rules {
     // ---- Geschätztes Maximum ----
 
     /** Epley, nur für Sätze mit höchstens 10 Wiederholungen. Eine einzelne Wiederholung ist ihr eigenes Maximum. */
-    fun oneRepMax(set: LoggedSet): Double? = when {
-        set.failed || set.kg <= 0 || set.reps !in 1..10 -> null
-        set.reps == 1 -> set.kg
-        else -> set.kg * (1 + set.reps / 30.0)
+    fun oneRepMax(set: LoggedSet): Double? = if (set.failed) null else oneRepMax(set.kg, set.reps)
+
+    fun oneRepMax(kg: Double, reps: Int): Double? = when {
+        kg <= 0 || reps !in 1..MAX_REPS_FOR_1RM -> null
+        reps == 1 -> kg
+        else -> kg * (1 + reps / 30.0)
+    }
+
+    /**
+     * Mehr Gewicht mit weniger Wiederholungen kann ein kleineres 1RM ergeben als letztes Mal. Dann die kleinste
+     * Wiederholungszahl, ab der es größer ist. Null, wenn der Vorschlag schon stärker ist oder die Zahl außerhalb des Bereichs liegt.
+     */
+    fun strongerFrom(kg: Double, reps: Int, repMax: Int, before: Double): Int? {
+        val now = oneRepMax(kg, reps) ?: return null
+        if (now >= before) return null
+        return (reps + 1..minOf(repMax, MAX_REPS_FOR_1RM)).firstOrNull { oneRepMax(kg, it)!! > before }
+    }
+
+    /** 1RM des besten Satzes der letzten Einheit und die Änderung zur Einheit vor vier Wochen. Deload zählt nicht. */
+    fun maxTrend(past: List<Past>, now: Long): MaxTrend? {
+        val values = past.filter { !it.session.deload }.mapNotNull { p -> bestMax(p.log)?.let { p.session.startedAt to it } }
+        val latest = values.firstOrNull() ?: return null
+        val before = values.drop(1).firstOrNull { now - it.first >= 28L * DAY_MS }
+        return MaxTrend(latest.second, before?.let { latest.second - it.second }, values.take(8).map { it.second }.reversed())
     }
 
     fun bestMax(log: LoggedExercise): Double? = log.sets.filter { it.kind != SetKind.AUFWAERMEN }.mapNotNull(::oneRepMax).maxOrNull()
@@ -175,7 +201,7 @@ object Rules {
             val before = bestMax(logs[1]) ?: return@count false
             newest <= before * 0.97
         }
-        if (falling >= 2) reasons += "Dein Maximum fällt bei $falling Hauptübungen."
+        if (falling >= 2) reasons += "Dein 1RM fällt bei $falling Hauptübungen."
 
         val harder = histories.values.mapNotNull { logs ->
             if (logs.size < 2) return@mapNotNull null

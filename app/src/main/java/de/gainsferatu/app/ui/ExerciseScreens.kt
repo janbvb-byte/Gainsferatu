@@ -228,12 +228,12 @@ private fun History(vm: AppViewModel, exercise: Exercise) {
     var weight by remember { mutableStateOf(false) }
     var months by remember { mutableIntStateOf(6) }
     val now = System.currentTimeMillis()
-    Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+    Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
         if (reps) {
             Stat("${past.flatMap { it.log.sets }.filter { !it.failed && it.kind != SetKind.AUFWAERMEN }.maxOfOrNull { it.reps } ?: 0}", "Beste ${exercise.repUnit}")
         } else {
-            Stat(Rules.testedMax(past)?.let { "${kgText(it)} kg" } ?: "–", "Getestet")
-            Stat(Rules.currentMax(past, now)?.let { "${oneDigit(it)} kg" } ?: "–", "Geschätzt")
+            Stat(Rules.testedMax(past)?.let { "${kgText(it)} kg" } ?: "–", "1RM, getestet")
+            Stat(Rules.currentMax(past, now)?.let { "${oneDigit(it)} kg" } ?: "–", "1RM, geschätzt")
         }
         Stat("${past.map { it.session.id }.distinct().size}", "Einheiten")
     }
@@ -242,7 +242,7 @@ private fun History(vm: AppViewModel, exercise: Exercise) {
     Card(gap = 12.dp) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             if (!reps) {
-                QuietChip("Max", !weight) { weight = false }
+                QuietChip("1RM", !weight) { weight = false }
                 QuietChip("Gewicht", weight) { weight = true }
             }
             Spacer(Modifier.weight(1f))

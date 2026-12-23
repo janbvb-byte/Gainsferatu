@@ -597,7 +597,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val old = before.mapNotNull { Rules.bestMax(it.log) }.maxOrNull()
         when {
             best != null && old != null && best > old + 0.01 ->
-                Record(exercise.name, "Maximum ${de.gainsferatu.app.ui.kgText(best)} kg, vorher ${de.gainsferatu.app.ui.kgText(old)} kg")
+                Record(exercise.name, "1RM ${de.gainsferatu.app.ui.oneDigit(best)} kg, vorher ${de.gainsferatu.app.ui.oneDigit(old)} kg")
             best == null && e.sets.all { it.kg <= 0 } -> {
                 val reps = e.sets.filter { !it.failed }.maxOfOrNull { it.reps } ?: 0
                 val oldReps = before.flatMap { it.log.sets }.filter { !it.failed }.maxOfOrNull { it.reps } ?: 0

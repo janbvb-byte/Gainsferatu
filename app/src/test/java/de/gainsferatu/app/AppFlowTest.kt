@@ -403,9 +403,45 @@ class AppFlowTest {
         assertEquals(6, s.items.size)
         assertFalse(vm.data.standardPlan!!.days[0].items.any { it.exerciseId == "butterfly" })
         rule.runOnUiThread { vm.select(0) }
-        rule.onAllNodesWithText("Letztes Mal, ", substring = true).onFirst().performScrollTo().performClick()
+        rule.onNodeWithText("Verlauf").performScrollTo().performClick()
         assertEquals(Screen.ExerciseInfo("bankdruecken", history = true), vm.screen)
-        assertTrue(rule.onAllNodesWithText("Getestet").fetchSemanticsNodes().isNotEmpty())
+        assertTrue(rule.onAllNodesWithText("1RM, getestet").fetchSemanticsNodes().isNotEmpty())
+        tapIcon("Zurück")
+        assertEquals(Screen.Workout, vm.screen)
+        menu("Verlauf ansehen")
+        assertEquals(Screen.ExerciseInfo("bankdruecken", history = true), vm.screen)
+        assertNull(vm.sheet)
+    }
+
+    @Test
+    fun `1RM steht am Satz, an der Empfehlung und im Abschluss`() {
+        load()
+        startFirst()
+        // Letztes Mal 82,5 × 8 = 104,5. Der Vorschlag 85 × 6 = 102 wäre schwächer, ab 7 Wiederholungen ist er stärker.
+        assertTrue(rule.onAllNodesWithText("104,5").fetchSemanticsNodes().isNotEmpty())
+        rule.onNodeWithText("102").assertExists()
+        rule.onNodeWithText("Ab 7 Wdh. stärker").assertExists()
+        tap("Übernehmen")
+        rule.onNodeWithText("−2,5").assertExists()
+        rule.onNodeWithText("Übernehmen").assertDoesNotExist()
+        tapIcon("Wiederholungen erhöhen")
+        rule.onNodeWithText("104,8").assertExists()
+        rule.onNodeWithText("+0,3").assertExists()
+        rule.onNodeWithText("Übernehmen").assertDoesNotExist()
+        shot("56-1rm-uebernommen")
+        tap("RPE")
+        rule.onNodeWithText("Eine wäre noch gegangen").assertExists()
+        shot("57-rpe-info")
+        rule.runOnUiThread { vm.sheet = null }
+        tap("Satz 1 fertig")
+        shot("58-1rm-pause")
+        rule.runOnUiThread { vm.finishSession() }
+        rule.onNodeWithText("Bester Satz").performScrollTo()
+        assertTrue(rule.onAllNodesWithText("104,8").fetchSemanticsNodes().isNotEmpty())
+        shot("59-1rm-abschluss")
+        rule.runOnUiThread { vm.tab(Screen.Statistics) }
+        rule.onNodeWithText("1RM je Übung").performScrollTo()
+        shot("60-1rm-statistik")
     }
 
     @Test
@@ -516,6 +552,8 @@ class AppFlowTest {
         rule.onNodeWithText("Satz hinzufügen").assertIsDisplayed()
         rule.runOnUiThread { vm.sheet = null; vm.tab(Screen.Statistics) }
         shot("$prefix-statistik")
+        rule.runOnUiThread { vm.addExercise("negativbank"); vm.open(Screen.Workout) }
+        shot("$prefix-langer-name")
     }
 
     @Test

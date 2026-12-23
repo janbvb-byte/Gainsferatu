@@ -44,19 +44,19 @@ fun MaxScreen(vm: AppViewModel, itemIndex: Int) {
         if (known != null) {
             val tested = Rules.testedMax(past)
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                T("${exercise.name}, geschätztes Maximum", size = 15.sp, color = C.Leise)
+                T("${exercise.name}, geschätztes 1RM", size = 15.sp, color = C.Leise)
                 Num("${oneDigit(known)} kg", size = 64.sp, color = C.Bernstein, weight = FontWeight.SemiBold)
                 T(tested?.let { "Zuletzt getestet: ${kgText(it)} kg" } ?: "Noch nie getestet", size = 15.sp, color = C.Leise)
             }
         } else {
             T("${exercise.name}. Ich kenne dein Maximum noch nicht. Was schaffst du ungefähr einmal?")
             Stepper(
-                kgText(estimate), "kg", "Geschätztes Maximum", Modifier.fillMaxWidth(),
+                kgText(estimate), "kg", "Geschätztes 1RM", Modifier.fillMaxWidth(),
                 onMinus = { estimate = (estimate - 2.5).coerceAtLeast(5.0) },
                 onPlus = { estimate += 2.5 },
                 onType = {
                     vm.sheet = {
-                        NumberSheet("Geschätztes Maximum", "kg", kgText(estimate)) {
+                        NumberSheet("Geschätztes 1RM", "kg", kgText(estimate)) {
                             estimate = it.coerceIn(5.0, 999.0)
                             vm.sheet = null
                         }
