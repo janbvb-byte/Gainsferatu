@@ -102,7 +102,7 @@ fun BodyView(exercise: Exercise, showBack: Boolean, modifier: Modifier = Modifie
 
 /** Symbol einer Übung: Ausschnitt der Körperansicht rund um den Hauptmuskel. */
 @Composable
-fun ExerciseThumb(exercise: Exercise, size: Dp = 44.dp, background: Color = C.Knopf) {
+fun ExerciseThumb(exercise: Exercise, size: Dp = 48.dp, background: Color = C.Bedien) {
     val main = exercise.primary.firstOrNull() ?: Muscle.BRUST
     val top = when (main) {
         Muscle.WADEN -> 136f
@@ -110,7 +110,7 @@ fun ExerciseThumb(exercise: Exercise, size: Dp = 44.dp, background: Color = C.Kn
         Muscle.UNTERER_RUECKEN, Muscle.UNTERARM, Muscle.BAUCH, Muscle.SCHRAEGER_BAUCH -> 42f
         else -> 20f
     }
-    Box(Modifier.size(size).clip(RoundedCornerShape(8.dp)).background(background), Alignment.Center) {
+    Box(Modifier.size(size).clip(RoundedCornerShape(size / 4)).background(background), Alignment.Center) {
         BodyCanvas(exercise, main in backMuscles, Rect(14f, top, 86f, top + 72f), Modifier.size(size))
     }
 }

@@ -98,6 +98,15 @@ class AppFlowTest {
 
     private fun tapIcon(label: String) = rule.onNodeWithContentDescription(label).performClick()
 
+    /** Drei-Punkte-Menü der Übung öffnen und eine Zeile antippen. */
+    private fun menu(text: String) {
+        tapIcon("Mehr zu dieser Übung")
+        rule.onNodeWithText(text).performScrollTo().performClick()
+        rule.waitForIdle()
+    }
+
+    private fun startFirst() = rule.runOnUiThread { vm.start(vm.data.standardPlan!!, vm.data.standardPlan!!.days[0], false, null) }
+
     /** Acht Wochen Verlauf für den Standardplan. */
     private fun history(): AppData {
         val plan = StarterPlans.create().first()
@@ -163,10 +172,10 @@ class AppFlowTest {
         vm.flush()
         assertEquals(vm.running, Store(app.filesDir).loadRunning())
 
-        tap("Satz auslassen")
-        tap("Satz dazu")
+        menu("Satz auslassen")
+        menu("Satz hinzufügen")
         assertEquals(5, vm.running.session!!.items[0].sets.size)
-        tap("Übung auslassen")
+        menu("Übung auslassen")
         assertEquals(1, vm.running.session!!.current)
 
         tap("Beenden")
@@ -177,7 +186,8 @@ class AppFlowTest {
         val saved = vm.data.sessions.last()
         assertEquals(listOf(LoggedSet(85.0, 6, 8)), saved.exercises.single().sets)
         assertEquals(1, vm.data.standardPlan!!.nextDay)
-        rule.onNodeWithText("In den Plan übernehmen").performScrollTo().performClick()
+        rule.onNodeWithText("Bankdrücken hatte 3 Sätze weniger.").assertExists()
+        rule.onNodeWithText("In den Plan").performScrollTo().performClick()
         // Nicht mehr erreichte Übungen bleiben im Plan.
         assertEquals(5, vm.data.standardPlan!!.days[0].items.size)
         assertEquals(1, vm.data.standardPlan!!.days[0].items[0].sets)
@@ -188,7 +198,7 @@ class AppFlowTest {
     fun `Max-Versuch ersetzt die Saetze und endet nach Fehlversuch`() {
         load()
         rule.runOnUiThread { vm.start(vm.data.standardPlan!!, vm.data.standardPlan!!.days[0], false, null) }
-        tap("Max-Versuch")
+        menu("Max-Versuch")
         shot("08-max")
         tap("Aufwärmen starten")
         assertEquals(7, vm.running.session!!.items[0].sets.size)
@@ -225,7 +235,7 @@ class AppFlowTest {
 
     @Test
     fun `Einheit auslassen und zuruecknehmen`() {
-        tap("Einheit auslassen")
+        rule.onNodeWithText("Einheit auslassen").performScrollTo().performClick()
         shot("13-ausgelassen")
         assertEquals(1, vm.data.standardPlan!!.nextDay)
         assertTrue(vm.data.sessions.single().skipped)
@@ -241,7 +251,7 @@ class AppFlowTest {
         tapIcon("Zurück")
         tap("Push Pull Beine")
         shot("15-plaene")
-        rule.onAllNodesWithText("Push Pull Beine").onFirst().performClick()
+        tapIcon("Push Pull Beine bearbeiten")
         shot("16-plan")
         rule.onNodeWithText("Push A").performScrollTo().performClick()
         tap("Bankdrücken")
@@ -253,7 +263,7 @@ class AppFlowTest {
         tapIcon("Zurück")
         tap("Plan speichern")
         assertEquals("dips", vm.data.standardPlan!!.days[0].items.last().exerciseId)
-        tap("Als Standard")
+        tap("Ganzkörper")
         assertEquals("Ganzkörper", vm.data.standardPlan!!.name)
     }
 
@@ -268,7 +278,7 @@ class AppFlowTest {
         shot("21-statistik")
         rule.runOnUiThread { vm.tab(Screen.Body) }
         shot("22-koerper")
-        tap("Messung")
+        tapIcon("Messung eintragen")
         shot("23-messung")
         rule.onNodeWithContentDescription("Gewicht in kg").performTextInput("81,9")
         tap("Messung speichern")
@@ -361,10 +371,128 @@ class AppFlowTest {
         assertEquals(6, s.items.size)
         assertFalse(vm.data.standardPlan!!.days[0].items.any { it.exerciseId == "butterfly" })
         rule.runOnUiThread { vm.select(0) }
-        rule.onAllNodesWithText("Letztes Mal: ", substring = true).onFirst().performScrollTo().performClick()
+        rule.onAllNodesWithText("Letztes Mal, ", substring = true).onFirst().performScrollTo().performClick()
         assertEquals(Screen.ExerciseInfo("bankdruecken", history = true), vm.screen)
-        assertTrue(rule.onAllNodesWithText("Getestetes Max").fetchSemanticsNodes().isNotEmpty())
+        assertTrue(rule.onAllNodesWithText("Getestet").fetchSemanticsNodes().isNotEmpty())
     }
+
+    @Test
+    fun `Aufwaermsaetze stehen vor dem ersten Satz und zaehlen nicht mit`() {
+        load()
+        startFirst()
+        menu("Aufwärmsätze hinzufügen")
+        shot("42-aufwaermen")
+        val sets = vm.running.session!!.items[0].sets
+        assertEquals(listOf(42.5 to 5, 57.5 to 3, 70.0 to 2), sets.take(3).map { it.kg to it.reps })
+        repeat(3) { tap("Aufw. ${it + 1} fertig"); tap("Weiter") }
+        tap("Satz 1 fertig")
+        shot("43-nach-dem-aufwaermen")
+        rule.runOnUiThread { vm.finishSession() }
+        val done = vm.data.sessions.last()
+        assertEquals(4, done.exercises.single().sets.size)
+        assertEquals(1, done.exercises.single().workSets.size)
+        assertEquals(done.exercises.single().workSets.sumOf { it.kg * it.reps }, done.volume, 0.0)
+    }
+
+    @Test
+    fun `Uebung ersetzen behaelt fertige Saetze und fragt nach dem Plan`() {
+        load()
+        startFirst()
+        tap("Satz 1 fertig")
+        menu("Übung ersetzen")
+        shot("44-ersetzen")
+        rule.onNodeWithText("Bankdrücken").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Suche").performTextInput("butterfly")
+        rule.onAllNodesWithText("Butterfly").onFirst().performClick()
+        val s = vm.running.session!!
+        assertEquals(listOf("bankdruecken", "butterfly"), s.items.take(2).map { it.exerciseId })
+        assertEquals(1, s.current)
+        assertEquals(1, s.items[0].sets.size)
+        assertEquals(3, s.items[1].sets.size)
+        assertNull(s.restEndsAt)
+        shot("45-ersetzt")
+        rule.runOnUiThread { vm.finishSet(SetState.FERTIG); vm.finishSession() }
+        rule.waitForIdle()
+        shot("46-abschluss-ersetzt")
+        rule.onNodeWithText("Butterfly statt Bankdrücken.").assertExists()
+        // Ohne Zustimmung bleibt der Plan, wie er war.
+        assertEquals("bankdruecken", vm.data.standardPlan!!.days[0].items[0].exerciseId)
+        rule.onNodeWithText("In den Plan").performScrollTo().performClick()
+        val item = vm.data.standardPlan!!.days[0].items[0]
+        assertEquals("butterfly" to 4, item.exerciseId to item.sets)
+        assertEquals(5, vm.data.standardPlan!!.days[0].items.size)
+    }
+
+    @Test
+    fun `Unberuehrte Uebung wird an Ort und Stelle ersetzt`() {
+        load()
+        startFirst()
+        rule.runOnUiThread { vm.replaceExercise("butterfly") }
+        val s = vm.running.session!!
+        assertEquals(5, s.items.size)
+        assertEquals("butterfly" to 4, s.items[0].exerciseId to s.items[0].sets.size)
+    }
+
+    @Test
+    fun `Notiz erscheint beim naechsten Mal wieder`() {
+        load()
+        startFirst()
+        menu("Notiz schreiben")
+        rule.onNodeWithContentDescription("Erscheint beim nächsten Mal unter dem Namen").performTextInput("Bank auf Stufe 4")
+        shot("47-notiz")
+        tap("Notiz speichern")
+        rule.onNodeWithText("Notiz: Bank auf Stufe 4").assertExists()
+        tap("Satz 1 fertig")
+        rule.runOnUiThread { vm.finishSession() }
+        startFirst()
+        rule.waitForIdle()
+        rule.onNodeWithText("Notiz vom letzten Mal: Bank auf Stufe 4").assertExists()
+        // Auch in der Umzugsdatei.
+        assertEquals("Bank auf Stufe 4", BackupCodec.decode(vm.exportJson()).data.sessions.last().exercises[0].note)
+    }
+
+    @Test
+    fun `Leiste fuehrt aus jedem Bereich zurueck ins Training`() {
+        load()
+        startFirst()
+        tap("Satz 1 fertig")
+        tapIcon("Training minimieren")
+        rule.onNodeWithText("Push A läuft").assertIsDisplayed()
+        shot("48-leiste-training")
+        listOf("Statistik", "Körper").forEach {
+            tap(it)
+            rule.onNodeWithText("Satz 2 von 4, Bankdrücken").assertIsDisplayed()
+        }
+        tap("Statistik")
+        shot("49-leiste-statistik")
+        tap("Push A läuft")
+        assertEquals(Screen.Workout, vm.screen)
+    }
+
+    /** 360 dp ist die Breite vieler Handys, zum Beispiel der Galaxy S. */
+    private fun small(prefix: String) {
+        load()
+        shot("$prefix-training")
+        rule.onNodeWithText("Training starten").assertIsDisplayed()
+        startFirst()
+        shot("$prefix-einheit")
+        tap("Satz 1 fertig")
+        shot("$prefix-pause")
+        rule.onNodeWithText("Weiter").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Mehr zu dieser Übung").performScrollTo().performClick()
+        shot("$prefix-menue")
+        rule.onNodeWithText("Satz hinzufügen").assertIsDisplayed()
+        rule.runOnUiThread { vm.sheet = null; vm.tab(Screen.Statistics) }
+        shot("$prefix-statistik")
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "de-w360dp-h695dp-480dpi")
+    fun `Schmales Handy`() = small("50-schmal")
+
+    @Test
+    @Config(sdk = [35], qualifiers = "de-w360dp-h640dp-320dpi", fontScale = 1.3f)
+    fun `Kleines Handy mit grosser Schrift`() = small("51-gross")
 
     @Test
     fun `Plan aus Alpha Progression teilen, pruefen und mit Supersatz trainieren`() {
@@ -427,9 +555,9 @@ class AppFlowTest {
     fun `Empfehlungen uebernehmen und im Training vorausgefuellt sehen`() {
         load()
         rule.runOnUiThread { vm.tab(Screen.Statistics) }
-        rule.onNodeWithText("In den Plan übernehmen").performScrollTo()
+        rule.onNodeWithText("Empfehlungen in den Plan übernehmen").performScrollTo()
         shot("36-empfehlungen")
-        tap("In den Plan übernehmen")
+        tap("Empfehlungen in den Plan übernehmen")
         val used = vm.data.standardPlan!!.days.flatMap { it.items }.filter { it.useTip }
         assertTrue(used.isNotEmpty())
         shot("37-uebernommen")
@@ -452,7 +580,7 @@ class AppFlowTest {
         rule.runOnUiThread { vm.syncHealth(force = true) }
         rule.waitUntil(5_000) { vm.data.days.isNotEmpty() }
         shot("40-koerper-mit-uhr")
-        rule.onNodeWithText("Mit Health Connect verbunden").assertIsDisplayed()
+        rule.onNodeWithText("Mit Health Connect verbunden").performScrollTo().assertIsDisplayed()
         val run = vm.data.sessions.first { it.id == "hc-lauf" }
         rule.runOnUiThread { vm.open(Screen.SessionInfo(run.id)) }
         shot("41-lauf-von-der-uhr")

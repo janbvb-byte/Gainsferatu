@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -26,7 +29,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import de.gainsferatu.app.AppViewModel
@@ -34,6 +39,7 @@ import de.gainsferatu.app.data.Equipment
 import de.gainsferatu.app.data.Exercise
 import de.gainsferatu.app.data.Muscle
 import de.gainsferatu.app.data.MuscleGroup
+import de.gainsferatu.app.data.SetKind
 import de.gainsferatu.app.domain.Past
 import de.gainsferatu.app.domain.Rules
 
@@ -50,18 +56,20 @@ private val gear = listOf(
 fun LibraryScreen(vm: AppViewModel, screen: Screen.Library) {
     var search by remember { mutableStateOf("") }
     var filter by remember { mutableIntStateOf(if (screen.mode == LibraryMode.HIIT) 4 else 0) }
-    var group by remember { mutableStateOf<MuscleGroup?>(null) }
+    val replacing = remember { vm.running.session?.let { it.items.getOrNull(it.current) }?.takeIf { screen.mode == LibraryMode.ERSETZEN }?.let { vm.data.exercise(it.exerciseId) } }
+    var group by remember { mutableStateOf(replacing?.primary?.firstOrNull()?.group) }
     val all = remember(vm.data.customExercises) { vm.data.allExercises() }
     val found = all.filter { e ->
         val words = search.trim().split(' ').filter { it.isNotEmpty() }
         val text = (listOf(e.name, e.equipment.label) + (e.primary + e.secondary).flatMap { listOf(it.label, it.group.label) }).joinToString(" ")
-        e.equipment in gear[filter].second && (group == null || e.primary.any { it.group == group }) && words.all { text.contains(it, true) }
-    }
+        e.equipment in gear[filter].second && (group == null || e.primary.any { it.group == group }) && words.all { text.contains(it, true) } && e.id != replacing?.id
+    }.sortedByDescending { replacing != null && it.primary.firstOrNull() == replacing.primary.firstOrNull() }
     val hint = when (screen.mode) {
         LibraryMode.EINHEIT -> "Antippen fügt die Übung zum Training hinzu."
         LibraryMode.TRAININGSTAG -> "Antippen fügt die Übung zum Trainingstag hinzu."
         LibraryMode.HIIT -> "Antippen fügt die Übung zu den Intervallen hinzu."
         LibraryMode.ZUORDNEN -> "Antippen ordnet die Übung dem importierten Plan zu."
+        LibraryMode.ERSETZEN -> "Antippen ersetzt ${replacing?.name ?: "die Übung"} für heute."
         LibraryMode.STOEBERN -> null
     }
 
@@ -70,6 +78,10 @@ fun LibraryScreen(vm: AppViewModel, screen: Screen.Library) {
             LibraryMode.STOEBERN -> vm.open(Screen.ExerciseInfo(e.id))
             LibraryMode.EINHEIT -> {
                 vm.addExercise(e.id)
+                vm.back()
+            }
+            LibraryMode.ERSETZEN -> {
+                vm.replaceExercise(e.id)
                 vm.back()
             }
             LibraryMode.TRAININGSTAG -> {
@@ -86,35 +98,34 @@ fun LibraryScreen(vm: AppViewModel, screen: Screen.Library) {
             }
         }
     }
-    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp), Arrangement.spacedBy(10.dp)) {
-        Row(Modifier.padding(top = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+    Column(Modifier.fillMaxSize().padding(horizontal = 24.dp), Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.padding(top = 16.dp, bottom = 8.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
             IconButton(Icons.BACK, "Zurück") { vm.back() }
-            Title("Übungen", Modifier.weight(1f), 32.sp)
+            Title(if (replacing != null) "Ersetzen" else "Übungen", Modifier.weight(1f), 34.sp)
+            IconButton(Icons.PLUS, "Eigene Übung anlegen") { vm.open(Screen.ExerciseEdit()) }
         }
-        Field("Suche", search, placeholder = "Übung oder Muskel suchen") { search = it }
+        Field("Suche", search, placeholder = "Übung oder Muskel suchen", icon = Icons.SEARCH) { search = it }
         ChipRow { gear.forEachIndexed { i, (name, _) -> Chip(name, i == filter) { filter = i } } }
         ChipRow { MuscleGroup.entries.forEach { g -> Chip(g.label, g == group) { group = if (group == g) null else g } } }
-        if (hint != null) T(hint, size = 14.sp, color = C.Leise)
-        LazyColumn(Modifier.weight(1f)) {
+        if (hint != null) T(hint, size = 15.sp, color = C.Leise)
+        LazyColumn(Modifier.weight(1f).padding(top = 4.dp), contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             items(found, key = { it.id }) { e ->
-                Column {
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 68.dp).clickable { pick(e) },
-                        Arrangement.spacedBy(14.dp),
-                        Alignment.CenterVertically,
-                    ) {
-                        Box(Modifier.clickable(onClickLabel = "Anleitung öffnen") { vm.open(Screen.ExerciseInfo(e.id)) }) { ExerciseThumb(e, 52.dp) }
-                        T(e.name, Modifier.weight(1f), 17.sp, weight = FontWeight.Medium, maxLines = 2)
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 84.dp).clip(RoundedCornerShape(20.dp)).background(C.Karte).clickable { pick(e) }.padding(horizontal = 16.dp, vertical = 14.dp),
+                    Arrangement.spacedBy(16.dp),
+                    Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.clickable(onClickLabel = "Anleitung öffnen") { vm.open(Screen.ExerciseInfo(e.id)) }) { ExerciseThumb(e, 56.dp) }
+                    Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
+                        T(e.name, size = 17.sp, weight = FontWeight.Medium, maxLines = 2)
                         T(e.equipment.label, size = 14.sp, color = C.Leise)
                     }
-                    Divider()
                 }
             }
             if (found.isEmpty()) {
-                item { Tip("Dazu kenne ich nichts. Leg die Übung unten selbst an.", Modifier.padding(top = 12.dp)) }
+                item { Tip("Dazu kenne ich nichts. Leg die Übung oben mit dem Plus selbst an.") }
             }
         }
-        BigButton("Eigene Übung anlegen", Modifier.padding(bottom = 16.dp)) { vm.open(Screen.ExerciseEdit()) }
     }
 }
 
@@ -151,24 +162,23 @@ fun ExerciseInfoScreen(vm: AppViewModel, screen: Screen.ExerciseInfo) {
 
 @Composable
 private fun Guide(exercise: Exercise) {
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(C.Karte).padding(vertical = 16.dp),
-        Arrangement.SpaceEvenly,
-    ) {
-        BodyView(exercise, showBack = false)
-        BodyView(exercise, showBack = true)
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Legend(C.Rot, "Haupt: " + exercise.primary.joinToString { it.label })
-        if (exercise.secondary.isNotEmpty()) Legend(C.Lachs, "Hilft: " + exercise.secondary.joinToString { it.label })
+    Card(gap = 20.dp) {
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly) {
+            BodyView(exercise, showBack = false)
+            BodyView(exercise, showBack = true)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Legend(C.Rot, "Hauptmuskel", exercise.primary, Modifier.weight(1f))
+            if (exercise.secondary.isNotEmpty()) Legend(C.Lachs, "Hilft mit", exercise.secondary, Modifier.weight(1f))
+        }
         T("Gerät: ${exercise.equipment.label}", size = 15.sp, color = C.Leise)
     }
     if (exercise.steps.isNotEmpty()) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Heading("So geht es")
             exercise.steps.forEachIndexed { i, step ->
                 Row {
-                    Num("${i + 1}", Modifier.width(24.dp), 20.sp, C.Lachs, FontWeight.SemiBold)
+                    Num("${i + 1}", Modifier.width(30.dp), 20.sp, C.Lachs, FontWeight.SemiBold)
                     T(step, Modifier.weight(1f))
                 }
             }
@@ -184,17 +194,17 @@ private fun Guide(exercise: Exercise) {
 }
 
 @Composable
-private fun Legend(color: androidx.compose.ui.graphics.Color, text: String) = Row(
-    horizontalArrangement = Arrangement.spacedBy(8.dp),
-    verticalAlignment = Alignment.CenterVertically,
-) {
-    Box(Modifier.size(14.dp).clip(RoundedCornerShape(3.dp)).background(color))
-    T(text, size = 15.sp)
+private fun Legend(color: Color, label: String, muscles: List<Muscle>, modifier: Modifier) = Row(modifier, Arrangement.spacedBy(12.dp)) {
+    Box(Modifier.padding(top = 5.dp).size(10.dp).background(color, CircleShape))
+    Column {
+        T(label, size = 15.sp, color = C.Leise)
+        T(muscles.joinToString { it.label }, size = 15.sp)
+    }
 }
 
 /** Wert einer Einheit für die Kurve. Ohne Gewicht zählt die beste Wiederholungszahl. */
 fun chartPoint(past: Past, max: Boolean, reps: Boolean): Point? {
-    val done = past.log.sets.filter { !it.failed }
+    val done = past.log.sets.filter { !it.failed && it.kind != SetKind.AUFWAERMEN }
     val value = when {
         reps -> done.maxOfOrNull { it.reps }?.toDouble()
         max -> Rules.bestMax(past.log)
@@ -216,31 +226,33 @@ private fun History(vm: AppViewModel, exercise: Exercise) {
     val now = System.currentTimeMillis()
     Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
         if (reps) {
-            Stat("${past.flatMap { it.log.sets }.filter { !it.failed }.maxOfOrNull { it.reps } ?: 0}", "Beste ${exercise.repUnit}")
+            Stat("${past.flatMap { it.log.sets }.filter { !it.failed && it.kind != SetKind.AUFWAERMEN }.maxOfOrNull { it.reps } ?: 0}", "Beste ${exercise.repUnit}")
         } else {
-            Stat(Rules.testedMax(past)?.let { "${kgText(it)} kg" } ?: "–", "Getestetes Max")
-            Stat(Rules.currentMax(past, now)?.let { "${oneDigit(it)} kg" } ?: "–", "Geschätztes Max")
+            Stat(Rules.testedMax(past)?.let { "${kgText(it)} kg" } ?: "–", "Getestet")
+            Stat(Rules.currentMax(past, now)?.let { "${oneDigit(it)} kg" } ?: "–", "Geschätzt")
         }
         Stat("${past.map { it.session.id }.distinct().size}", "Einheiten")
     }
-    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
-        if (!reps) {
-            Chip("Max", !weight) { weight = false }
-            Chip("Gewicht", weight) { weight = true }
-        }
-        Box(Modifier.weight(1f))
-        Chip("3 Mon.", months == 3) { months = 3 }
-        Chip("6 Mon.", months == 6) { months = 6 }
-    }
     val points = past.filter { now - it.session.startedAt < months * 30.5 * Rules.DAY_MS }
         .mapNotNull { chartPoint(it, !weight, reps) }.sortedBy { it.at }
-    if (points.isEmpty()) T("Keine Werte in diesem Zeitraum.", color = C.Leise) else LineChart(points, if (reps) exercise.repUnit else "kg")
+    Card(gap = 12.dp) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            if (!reps) {
+                QuietChip("Max", !weight) { weight = false }
+                QuietChip("Gewicht", weight) { weight = true }
+            }
+            Spacer(Modifier.weight(1f))
+            QuietChip("3 Mon.", months == 3) { months = 3 }
+            QuietChip("6 Mon.", months == 6) { months = 6 }
+        }
+        if (points.isEmpty()) T("Keine Werte in diesem Zeitraum.", color = C.Leise) else LineChart(points, if (reps) exercise.repUnit else "kg")
+    }
     past.take(60).forEach { p -> PastCard(p, exercise) }
 }
 
 @Composable
-fun Stat(value: String, label: String, modifier: Modifier = Modifier) = Column(modifier) {
-    Num(value, size = 30.sp, weight = FontWeight.SemiBold)
+fun Stat(value: String, label: String, modifier: Modifier = Modifier, size: TextUnit = 32.sp) = Column(modifier, Arrangement.spacedBy(2.dp)) {
+    Num(value, size = size, weight = FontWeight.SemiBold)
     T(label, size = 14.sp, color = C.Leise)
 }
 

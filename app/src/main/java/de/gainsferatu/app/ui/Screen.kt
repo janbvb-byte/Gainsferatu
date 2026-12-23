@@ -3,7 +3,7 @@ package de.gainsferatu.app.ui
 import de.gainsferatu.app.Record
 import de.gainsferatu.app.data.PlanDay
 
-enum class LibraryMode { STOEBERN, EINHEIT, TRAININGSTAG, HIIT, ZUORDNEN }
+enum class LibraryMode { STOEBERN, EINHEIT, TRAININGSTAG, HIIT, ZUORDNEN, ERSETZEN }
 
 /** Alle Bildschirme. Der Titel steht auch in der Problem-E-Mail. */
 sealed class Screen(val title: String) {

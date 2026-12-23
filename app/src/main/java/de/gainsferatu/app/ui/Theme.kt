@@ -11,12 +11,13 @@ import de.gainsferatu.app.R
 
 /** Farben aus dem freigegebenen Design. */
 object C {
-    val Nacht = Color(0xFF12110F)
-    val Karte = Color(0xFF1E1C19)
-    val Knopf = Color(0xFF2B2824)
-    val Linie = Color(0xFF403B34)
-    val Text = Color(0xFFEFE9DC)
-    val Leise = Color(0xFFB0A898)
+    // Vier Stufen Schwarz: Grund, Karte, aktive Karte und Knopf, Bedienelement.
+    val Nacht = Color(0xFF0B0A09)
+    val Karte = Color(0xFF1E1B19)
+    val Knopf = Color(0xFF2D2925)
+    val Bedien = Color(0xFF443F39)
+    val Text = Color(0xFFF3EEE3)
+    val Leise = Color(0xFFABA395)
     val Rot = Color(0xFFC4282D)
     val DunkelRot = Color(0xFF8F1B20)
     val Lachs = Color(0xFFFF8A7E)

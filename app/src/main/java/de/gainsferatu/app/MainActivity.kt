@@ -25,13 +25,18 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -49,6 +54,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
@@ -56,8 +62,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import androidx.health.connect.client.PermissionController
+import de.gainsferatu.app.data.ActiveSession
 import de.gainsferatu.app.data.BackupCodec
 import de.gainsferatu.app.data.BackupException
+import de.gainsferatu.app.data.SetKind
 import de.gainsferatu.app.health.HealthConnect
 import de.gainsferatu.app.health.HealthState
 import de.gainsferatu.app.ui.*
@@ -126,9 +134,11 @@ fun App(vm: AppViewModel, activity: ComponentActivity) {
         if (screen == Screen.PlanEdit && vm.sheet == null) leavePlanEditor(vm) else vm.back()
     }
 
-    Box(Modifier.fillMaxSize().background(C.Nacht)) {
-        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-            Box(Modifier.weight(1f)) {
+    Box(Modifier.fillMaxSize().nightLight()) {
+        Column(Modifier.fillMaxSize()) {
+            // Auf den drei Bereichen reicht die Leiste unten bis an den Rand, sonst hält der Inhalt selbst Abstand.
+            val edges = WindowInsets.safeDrawing.let { if (isTab) it.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal) else it }
+            Box(Modifier.weight(1f).windowInsetsPadding(edges)) {
                 key(screen) {
                     when (screen) {
                         Screen.Training -> TrainingScreen(vm) {
@@ -163,7 +173,10 @@ fun App(vm: AppViewModel, activity: ComponentActivity) {
                 }
                 MessageBar(vm, Modifier.align(Alignment.BottomCenter))
             }
-            if (isTab) TabBar(vm, screen)
+            if (isTab) {
+                vm.running.session?.let { RunningBar(vm, it) }
+                TabBar(vm, screen)
+            }
         }
         vm.sheet?.let { sheet -> SheetHost({ vm.sheet = null }) { sheet() } }
         if (vm.data.settings.mailButton) {
@@ -221,24 +234,56 @@ private fun KeepScreenOn(activity: ComponentActivity, on: Boolean) = DisposableE
     onDispose { activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
 }
 
+/** Zeigt auf den drei Bereichen, dass noch ein Training läuft. Antippen führt zurück. */
 @Composable
-private fun TabBar(vm: AppViewModel, current: Screen) = Column {
-    Divider()
-    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-        listOf(
-            Triple(Screen.Training, Icons.DUMBBELL, "Training"),
-            Triple(Screen.Statistics, Icons.CHART, "Statistik"),
-            Triple(Screen.Body, Icons.BODY, "Körper"),
-        ).forEach { (screen, icon, label) ->
-            val on = screen == current
-            Column(
-                Modifier.weight(1f).heightIn(min = 64.dp).clickable(role = Role.Tab) { vm.tab(screen) },
-                Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
-                Alignment.CenterHorizontally,
-            ) {
-                LineIcon(icon, color = if (on) C.Lachs else C.Leise)
-                T(label, size = 13.sp, color = if (on) C.Lachs else C.Leise, weight = if (on) FontWeight.SemiBold else FontWeight.Medium)
+private fun RunningBar(vm: AppViewModel, s: ActiveSession) {
+    val now = rememberNow()
+    val item = s.items.getOrNull(s.current)
+    val open = item?.openIndex ?: -1
+    val detail = when {
+        item == null -> "Noch keine Übung"
+        open < 0 -> "Fertig: ${vm.data.exercise(item.exerciseId).name}"
+        item.sets[open].kind == SetKind.ARBEIT -> "${item.setLabel(open)} von ${item.workCount}, ${vm.data.exercise(item.exerciseId).name}"
+        else -> "${item.setLabel(open)}, ${vm.data.exercise(item.exerciseId).name}"
+    }
+    val rest = s.restEndsAt
+    Row(
+        Modifier.fillMaxWidth().background(C.Knopf).clickable(onClickLabel = "Zurück zum Training", role = Role.Button) { vm.open(Screen.Workout) }
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+            .heightIn(min = 68.dp).padding(horizontal = 24.dp, vertical = 8.dp),
+        Arrangement.spacedBy(14.dp),
+        Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
+            T("${s.title} läuft", weight = FontWeight.SemiBold, maxLines = 1)
+            T(detail, size = 14.sp, color = C.Leise, maxLines = 1)
+        }
+        if (rest != null) T("Pause", size = 14.sp, color = C.Lachs)
+        Num(clock(if (rest != null) restSeconds(rest, now) else s.elapsedMs(now) / 1000), size = 28.sp, weight = FontWeight.SemiBold)
+        LineIcon(Icons.UP, 20.dp)
+    }
+}
+
+@Composable
+private fun TabBar(vm: AppViewModel, current: Screen) = Row(
+    Modifier.fillMaxWidth().background(C.Karte).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+        .padding(horizontal = 16.dp),
+) {
+    listOf(
+        Triple(Screen.Training, Icons.DUMBBELL, "Training"),
+        Triple(Screen.Statistics, Icons.CHART, "Statistik"),
+        Triple(Screen.Body, Icons.BODY, "Körper"),
+    ).forEach { (screen, icon, label) ->
+        val on = screen == current
+        Column(
+            Modifier.weight(1f).clickable(role = Role.Tab) { vm.tab(screen) }.semantics { selected = on }.padding(top = 12.dp, bottom = 12.dp),
+            Arrangement.spacedBy(4.dp),
+            Alignment.CenterHorizontally,
+        ) {
+            Box(Modifier.size(60.dp, 32.dp).background(if (on) C.Bedien else Color.Transparent, RoundedCornerShape(16.dp)), Alignment.Center) {
+                LineIcon(icon, color = if (on) C.Text else C.Leise)
             }
+            T(label, size = 13.sp, color = if (on) C.Text else C.Leise, weight = if (on) FontWeight.SemiBold else FontWeight.Medium)
         }
     }
 }
@@ -251,13 +296,14 @@ private fun MessageBar(vm: AppViewModel, modifier: Modifier) {
         if (vm.message === message) vm.message = null
     }
     Row(
-        modifier.padding(16.dp).fillMaxWidth().shadow(8.dp, RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp))
-            .background(C.Text).padding(start = 14.dp, end = 6.dp).heightIn(min = 52.dp),
+        // Der Hauptknopf unten bleibt frei.
+        modifier.padding(start = 24.dp, end = 24.dp, bottom = if (vm.screen == Screen.Statistics || vm.screen == Screen.Body) 16.dp else 104.dp).fillMaxWidth().shadow(8.dp, RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp))
+            .background(C.Text).padding(start = 18.dp, end = 6.dp).heightIn(min = 60.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         T(message.text, Modifier.weight(1f).padding(vertical = 8.dp), 15.sp, C.Nacht)
         if (message.action != null) {
-            SmallButton(message.action, color = C.Nacht, height = 44.dp, padding = 12.dp, size = 14.sp) {
+            SmallButton(message.action, color = C.Nacht, height = 48.dp, padding = 14.dp, size = 15.sp, radius = 12.dp) {
                 vm.message = null
                 message.onAction()
             }
@@ -268,21 +314,20 @@ private fun MessageBar(vm: AppViewModel, modifier: Modifier) {
 /** Weißer Knopf am rechten Rand, senkrecht verschiebbar. Schickt einen Screenshot per E-Mail. */
 @Composable
 private fun MailButton(vm: AppViewModel, onClick: () -> Unit) = BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
-    val range = with(LocalDensity.current) { (maxHeight - 60.dp).toPx() }.coerceAtLeast(1f)
+    val range = with(LocalDensity.current) { (maxHeight - 64.dp).toPx() }.coerceAtLeast(1f)
     var pos by remember { mutableFloatStateOf(vm.data.settings.mailButtonPos) }
     val drag = rememberDraggableState { delta -> pos = (pos + delta / range).coerceIn(0f, 1f) }
     Box(
         Modifier.align(Alignment.TopEnd).offset { IntOffset(0, (pos * range).roundToInt()) }
-            // Die Fläche zum Treffen ist breiter als der sichtbare Knopf.
-            .size(36.dp, 60.dp)
+            // Genau so breit wie der Seitenrand, damit er nichts verdeckt.
+            .size(24.dp, 64.dp)
             .draggable(drag, Orientation.Vertical, onDragStopped = { vm.settings { it.copy(mailButtonPos = pos) } })
             .clickable(role = Role.Button, onClick = onClick)
             .semantics { contentDescription = "Problem per E-Mail melden" },
-        Alignment.CenterEnd,
     ) {
         val shape = RoundedCornerShape(topStart = 12.dp, bottomStart = 12.dp)
-        Box(Modifier.size(26.dp, 60.dp).shadow(6.dp, shape).background(Color.White, shape), Alignment.Center) {
-            LineIcon(Icons.MAIL, 18.dp, Color.Black)
+        Box(Modifier.fillMaxSize().shadow(6.dp, shape).background(Color.White, shape), Alignment.Center) {
+            LineIcon(Icons.MAIL, 14.dp, Color.Black)
         }
     }
 }

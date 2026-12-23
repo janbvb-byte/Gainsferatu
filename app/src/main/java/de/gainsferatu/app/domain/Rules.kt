@@ -1,6 +1,7 @@
 package de.gainsferatu.app.domain
 
 import de.gainsferatu.app.data.AppData
+import de.gainsferatu.app.data.Equipment
 import de.gainsferatu.app.data.Exercise
 import de.gainsferatu.app.data.LoggedExercise
 import de.gainsferatu.app.data.LoggedSet
@@ -44,7 +45,7 @@ object Rules {
         else -> set.kg * (1 + set.reps / 30.0)
     }
 
-    fun bestMax(log: LoggedExercise): Double? = log.sets.mapNotNull(::oneRepMax).maxOrNull()
+    fun bestMax(log: LoggedExercise): Double? = log.sets.filter { it.kind != SetKind.AUFWAERMEN }.mapNotNull(::oneRepMax).maxOrNull()
 
     /** Höchstes tatsächlich bewegtes Gewicht für eine Wiederholung. */
     fun testedMax(past: List<Past>): Double? =
@@ -66,6 +67,12 @@ object Rules {
             .flatMap { s -> s.exercises.asSequence().filter { it.exerciseId == exerciseId && it.sets.isNotEmpty() }.map { Past(s, it) } }
             .sortedByDescending { it.session.startedAt }
             .toList()
+
+    /** Notiz aus der letzten Einheit, in der die Übung vorkam. */
+    fun lastNote(data: AppData, exerciseId: String): String =
+        data.sessions.filter { !it.skipped }.sortedByDescending { it.startedAt }
+            .firstNotNullOfOrNull { s -> s.exercises.filter { it.exerciseId == exerciseId }.takeIf { it.isNotEmpty() } }
+            ?.firstOrNull { it.note.isNotEmpty() }?.note.orEmpty()
 
     /** Nur normale Einheiten: Deload und Max-Versuche verfälschen den Vergleich. */
     fun normalPast(data: AppData, exerciseId: String): List<Past> =
@@ -100,10 +107,10 @@ object Rules {
             }
             sets.all { it.reps >= repMax } && sets.all { it.rpe <= 9 } ->
                 if (unweighted) {
-                    Suggestion(0.0, last.reps + oneMore, "Letztes Mal alle $repMax geschafft!")
+                    Suggestion(0.0, last.reps + oneMore, "Zuletzt alle $repMax geschafft!")
                 } else {
                     val step = if (exercise.lowerBody) settings.incLower else settings.incUpper
-                    Suggestion(last.kg + step, repMin, "Letztes Mal alle $repMax!")
+                    Suggestion(last.kg + step, repMin, "Zuletzt alle $repMax!")
                 }
             sets.all { it.reps >= repMax } -> Suggestion(last.kg, last.reps, "Letztes Mal am Limit. Erst festigen.")
             else -> {
@@ -190,6 +197,18 @@ object Rules {
         return if (reasons.size >= 2) DeloadHint(reasons) else null
     }
 
+    // ---- Aufwärmen ----
+
+    /** Drei leichtere Sätze vor dem Arbeitsgewicht. Stufen, die gerundet zusammenfallen oder zu schwer wären, entfallen. */
+    fun warmup(exercise: Exercise, kg: Double, settings: Settings): List<Pair<Double, Int>> {
+        val step = settings.roundTo.takeIf { it > 0 } ?: 0.5
+        val lowest = if (exercise.equipment == Equipment.LANGHANTEL) BAR_KG else step
+        return listOf(50 to 5, 70 to 3, 85 to 2)
+            .map { (pct, reps) -> round(kg * pct / 100.0, step).coerceAtLeast(lowest) to reps }
+            .filter { it.first < kg }
+            .distinctBy { it.first }
+    }
+
     // ---- Max-Versuch ----
 
     fun maxSteps(oneRepMax: Double, goal: Int, settings: Settings): List<MaxStep> {
@@ -217,7 +236,8 @@ object Rules {
         val body = data.bodyKg ?: return null
         val sets = exercises.flatMap { e -> e.sets.map { e.exerciseId to it } }
         if (sets.isEmpty()) return 0
-        val met = if (sets.map { it.second.rpe }.average() >= 9) {
+        val rated = sets.filter { it.second.kind != SetKind.AUFWAERMEN }
+        val met = if (rated.isNotEmpty() && rated.map { it.second.rpe }.average() >= 9) {
             6.0
         } else {
             sets.map { (id, _) -> if (data.exercise(id).heavyLegs) 5.0 else 3.5 }.average()
@@ -252,5 +272,7 @@ object Rules {
         return MuscleGroup.entries.map { GroupStat(it, sets[it] ?: 0, volume[it] ?: 0.0) }
     }
 
+    /** Leere Langhantel. */
+    private const val BAR_KG = 20.0
     const val DAY_MS = 86_400_000L
 }

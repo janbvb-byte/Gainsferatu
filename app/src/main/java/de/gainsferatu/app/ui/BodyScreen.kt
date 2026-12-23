@@ -33,6 +33,7 @@ import de.gainsferatu.app.domain.Rules
 import de.gainsferatu.app.health.HealthState
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlin.math.abs
 
 private class Metric(val label: String, val unit: String, val value: (Measurement) -> Double?)
 
@@ -46,40 +47,30 @@ private val metrics = listOf(
 fun BodyScreen(vm: AppViewModel, onConnect: () -> Unit) {
     val all = remember(vm.data.measurements) { vm.data.measurements.sortedByDescending { it.at } }
     var selected by rememberSaveable { mutableIntStateOf(0) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp), Arrangement.spacedBy(14.dp)) {
-        Row(Modifier.fillMaxWidth().padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), Arrangement.spacedBy(16.dp)) {
+        Row(Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Title("Körper", Modifier.weight(1f))
-            SmallButton("Messung", icon = Icons.PLUS, color = C.Rot, textColor = Color.White) { vm.sheet = { MeasureSheet(vm, null) } }
+            IconButton(Icons.PLUS, "Messung eintragen", color = C.Rot, tint = Color.White) { vm.sheet = { MeasureSheet(vm, null) } }
+        }
+        if (all.isEmpty()) {
+            Tip("Trag dein Gewicht ein. Dann schätze ich auch, was dein Training verbrennt.")
+        } else {
+            MetricCard(all, metrics[selected])
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                metrics.forEachIndexed { i, m -> if (i != selected) SmallMetric(all, m, Modifier.weight(1f)) { selected = i } }
+            }
         }
         Today(vm)
         Connection(vm, onConnect)
         if (all.isEmpty()) {
-            Tip("Trag dein Gewicht ein. Dann schätze ich auch, was dein Training verbrennt.")
             Spacer(Modifier.height(8.dp))
             return@Column
         }
-        Heading("Gewicht und Zusammensetzung")
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            metrics.forEachIndexed { i, m ->
-                val values = all.mapNotNull(m.value)
-                Card(Modifier.weight(1f), onClick = { selected = i }) {
-                    T(m.label, size = 15.sp, color = if (i == selected) C.Lachs else C.Leise, weight = FontWeight.Medium)
-                    Num(values.firstOrNull()?.let { "${oneDigit(it)} ${m.unit}" } ?: "–", size = 24.sp, weight = FontWeight.SemiBold)
-                    val change = if (values.size > 1) values[0] - values[1] else null
-                    T(change?.let { (if (it >= 0.05) "+" else if (it <= -0.05) "−" else "±") + oneDigit(kotlin.math.abs(it)) } ?: " ", size = 14.sp, color = C.Leise)
-                    val source = all.firstOrNull { m.value(it) != null }?.source
-                    T(source?.label ?: " ", size = 13.sp, color = C.Leise, maxLines = 1)
-                }
-            }
-        }
-        val metric = metrics[selected]
-        val points = all.mapNotNull { m -> metric.value(m)?.let { Point(m.at, it) } }.reversed()
-        if (points.size > 1) LineChart(points, metric.unit) else T("Ab zwei Messungen siehst du hier den Verlauf.", size = 15.sp, color = C.Leise)
-        Heading("Messungen")
-        Column {
+        Card {
+            Heading("Messungen", Modifier.padding(bottom = 8.dp))
             all.take(60).forEach { m ->
                 Row(
-                    Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(onClickLabel = "Messung ändern") { vm.sheet = { MeasureSheet(vm, m) } },
+                    Modifier.fillMaxWidth().heightIn(min = 60.dp).clickable(onClickLabel = "Messung ändern") { vm.sheet = { MeasureSheet(vm, m) } },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
@@ -92,13 +83,34 @@ fun BodyScreen(vm: AppViewModel, onConnect: () -> Unit) {
                             m.muscleKg?.let { "${oneDigit(it)} kg Muskeln" },
                             m.fatPct?.let { "${oneDigit(it)} % Fett" },
                         ).joinToString(", "),
-                        size = 17.sp,
+                        size = 18.sp,
                     )
                 }
-                Divider()
             }
         }
         Spacer(Modifier.height(8.dp))
+    }
+}
+
+/** Der gewählte Wert groß mit Verlauf. */
+@Composable
+private fun MetricCard(all: List<Measurement>, metric: Metric) = Card(gap = 8.dp) {
+    val newest = all.firstOrNull { metric.value(it) != null }
+    T(metric.label + (newest?.let { ", ${dayText(it.at)}, ${it.source.label}" } ?: ""), size = 15.sp, color = C.Leise)
+    Num(newest?.let { "${oneDigit(metric.value(it) ?: 0.0)} ${metric.unit}" } ?: "–", size = 52.sp, weight = FontWeight.SemiBold)
+    val points = all.mapNotNull { m -> metric.value(m)?.let { Point(m.at, it) } }.reversed()
+    if (points.size > 1) LineChart(points, metric.unit, 150.dp, label = false) else T("Ab zwei Messungen siehst du hier den Verlauf.", size = 15.sp, color = C.Leise)
+}
+
+@Composable
+private fun SmallMetric(all: List<Measurement>, metric: Metric, modifier: Modifier, onClick: () -> Unit) {
+    val values = all.mapNotNull(metric.value)
+    Card(modifier, gap = 8.dp, onClick = onClick) {
+        T(metric.label, size = 15.sp, color = C.Leise)
+        Num(values.firstOrNull()?.let { "${oneDigit(it)} ${metric.unit}" } ?: "–", size = 32.sp, weight = FontWeight.SemiBold)
+        val change = if (values.size > 1) values[0] - values[1] else null
+        val sign = change?.let { if (it >= 0.05) "+" else if (it <= -0.05) "−" else "±" }
+        T(if (change == null) "noch kein Vergleich" else "$sign${oneDigit(abs(change))} ${if (metric.unit == "%") "Punkte" else metric.unit}", size = 14.sp, color = C.Leise, maxLines = 1)
     }
 }
 
@@ -111,30 +123,43 @@ private fun Today(vm: AppViewModel) {
     val stat = data.days.firstOrNull { it.day == today.toEpochDay() }
     if (stat == null && training == 0 && data.days.isEmpty()) return
     var steps by rememberSaveable { mutableStateOf(false) }
-    Heading("Heute verbraucht")
-    Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-        stat?.kcal?.let { Stat(thousands(it), "kcal gesamt") }
-        Stat(thousands(training), "kcal im Training")
-        stat?.steps?.let { Stat(thousands(it), "Schritte") }
+    Card(gap = 8.dp) {
+        T("Heute verbraucht", size = 15.sp, color = C.Leise)
+        val total = stat?.kcal
+        Num(if (total != null) "${thousands(total)} kcal" else "${thousands(training)} kcal im Training", size = 38.sp, weight = FontWeight.SemiBold)
+        if (total != null) {
+            Fact("Grundumsatz und Alltag", thousands((total - training).coerceAtLeast(0)))
+            Fact("Training", thousands(training))
+        }
+        stat?.steps?.let { Fact("Schritte", thousands(it)) }
+        val points = data.days.takeLast(30).mapNotNull { d ->
+            val at = LocalDate.ofEpochDay(d.day).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            (if (steps) d.steps else d.kcal)?.let { Point(at, it.toDouble()) }
+        }
+        if (data.days.size > 1) {
+            Row(Modifier.padding(top = 8.dp), Arrangement.spacedBy(4.dp)) {
+                QuietChip("Verbrauch", !steps) { steps = false }
+                QuietChip("Schritte", steps) { steps = true }
+            }
+            if (points.size > 1) LineChart(points, if (steps) "" else "kcal", label = false) else T("Dazu liegen noch keine Werte vor.", size = 15.sp, color = C.Leise)
+        }
+        T("Kalorien sind Schätzungen. Der Gesamtwert kommt aus Health Connect.", size = 14.sp, color = C.Leise)
     }
-    val points = data.days.takeLast(30).mapNotNull { d ->
-        val at = LocalDate.ofEpochDay(d.day).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
-        (if (steps) d.steps else d.kcal)?.let { Point(at, it.toDouble()) }
-    }
-    if (data.days.size > 1) {
-        Segmented(listOf("Verbrauch", "Schritte"), if (steps) 1 else 0) { steps = it == 1 }
-        if (points.size > 1) LineChart(points, if (steps) "" else "kcal") else T("Dazu liegen noch keine Werte vor.", size = 15.sp, color = C.Leise)
-    }
-    T("Kalorien sind Schätzungen. Der Gesamtwert kommt aus Health Connect und enthält Grundumsatz, Alltag und Training.", size = 14.sp, color = C.Leise)
+}
+
+@Composable
+private fun Fact(label: String, value: String) = Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
+    T(label, Modifier.weight(1f))
+    Num(value, size = 20.sp, weight = FontWeight.SemiBold)
 }
 
 /** Verbindung zu Health Connect: einrichten oder neu abgleichen. */
 @Composable
 private fun Connection(vm: AppViewModel, onConnect: () -> Unit) = Card {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         when (vm.health) {
             HealthState.VERBUNDEN -> {
-                T("Mit Health Connect verbunden", weight = FontWeight.SemiBold)
+                Heading("Mit Health Connect verbunden")
                 T("Kommt nichts an? Öffne auf dem Handy Samsung Health, dort Einstellungen und Health Connect, und erlaube das Teilen.", size = 14.sp, color = C.Leise)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SmallButton(if (vm.syncing) "Läuft …" else "Abgleichen", Modifier.weight(1f)) { vm.syncHealth(force = true) }
@@ -143,7 +168,10 @@ private fun Connection(vm: AppViewModel, onConnect: () -> Unit) = Card {
             }
             HealthState.FEHLT -> T("Health Connect gibt es auf diesem Gerät nicht. Trag deine Werte von Hand ein.", size = 15.sp, color = C.Leise)
             else -> {
-                T("Uhr verbinden", weight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    LineIcon(Icons.WATCH)
+                    Heading("Uhr verbinden")
+                }
                 T("Schritte, Verbrauch, Läufe, Puls, Gewicht und Körperfett kommen dann von selbst, über Samsung Health und Health Connect.", size = 15.sp, color = C.Leise)
                 SmallButton(if (vm.health == HealthState.UPDATE) "Health Connect aktualisieren" else "Mit Health Connect verbinden", Modifier.fillMaxWidth(), color = C.Text, textColor = C.Nacht, onClick = onConnect)
             }

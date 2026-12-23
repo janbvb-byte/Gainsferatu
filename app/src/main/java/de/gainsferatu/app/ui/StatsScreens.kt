@@ -1,13 +1,14 @@
 package de.gainsferatu.app.ui
 
-import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -16,7 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -27,12 +27,18 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import de.gainsferatu.app.AppViewModel
+import de.gainsferatu.app.Message
+import de.gainsferatu.app.data.AppData
+import de.gainsferatu.app.data.PlanDay
+import de.gainsferatu.app.data.SetKind
 import de.gainsferatu.app.data.Session
 import de.gainsferatu.app.data.SessionKind
 import de.gainsferatu.app.data.Plan
@@ -41,19 +47,20 @@ import de.gainsferatu.app.domain.AdviceKind
 import de.gainsferatu.app.domain.Rules
 import de.gainsferatu.app.domain.WeekAdvice
 import java.time.LocalDate
+import kotlin.math.abs
 
 @Composable
 fun StatisticsScreen(vm: AppViewModel) {
     val data = vm.data
     // Meisttrainierte Übungen zuerst.
     val trained = remember(data) {
-        data.sessions.flatMap { s -> s.exercises.map { it.exerciseId } }.groupingBy { it }.eachCount()
+        data.sessions.flatMap { s -> s.exercises.filter { it.sets.isNotEmpty() }.map { it.exerciseId } }.groupingBy { it }.eachCount()
             .entries.sortedByDescending { it.value }.map { it.key }
     }
     var chosen by rememberSaveable { mutableStateOf<String?>(null) }
     val exerciseId = chosen?.takeIf { it in trained } ?: trained.firstOrNull { data.exercise(it).main } ?: trained.firstOrNull()
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp), Arrangement.spacedBy(14.dp)) {
-        Title("Statistik", Modifier.padding(top = 16.dp))
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), Arrangement.spacedBy(24.dp)) {
+        Title("Statistik", Modifier.padding(top = 20.dp))
         if (data.sessions.isEmpty()) {
             Tip("Nach deinem ersten Training zeige ich dir hier, wie du wächst.")
             return@Column
@@ -61,14 +68,11 @@ fun StatisticsScreen(vm: AppViewModel) {
         if (exerciseId != null) ExerciseTrend(vm, exerciseId, trained) { chosen = it }
         data.standardPlan?.let { NextWeek(vm, it) }
         Week(vm)
-        Heading("Alle Einheiten")
         val sessions = remember(data.sessions) { data.sessions.sortedByDescending { it.startedAt } }
         var shown by rememberSaveable { mutableIntStateOf(20) }
-        Column {
-            sessions.take(shown).forEach { s ->
-                SessionRow(s) { vm.open(Screen.SessionInfo(s.id)) }
-                Divider()
-            }
+        Card {
+            Heading("Alle Einheiten", Modifier.padding(bottom = 8.dp))
+            sessions.take(shown).forEach { s -> SessionRow(s) { vm.open(Screen.SessionInfo(s.id)) } }
         }
         if (sessions.size > shown) SmallButton("Mehr zeigen", Modifier.fillMaxWidth()) { shown += 40 }
         Spacer(Modifier.height(8.dp))
@@ -84,14 +88,13 @@ private fun ExerciseTrend(vm: AppViewModel, id: String, trained: List<String>, o
     val now = System.currentTimeMillis()
     val points = past.filter { now - it.session.startedAt < 183L * Rules.DAY_MS }.mapNotNull { chartPoint(it, true, reps) }.sortedBy { it.at }
     val unit = if (reps) exercise.repUnit else "kg"
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+    Card(gap = 8.dp, vertical = 12.dp) {
             Row(
-                Modifier.weight(1f).heightIn(min = 44.dp).clickable(onClickLabel = "Andere Übung wählen") {
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = "Andere Übung wählen") {
                     vm.sheet = {
                         Heading("Welche Übung?")
                         trained.forEach { t ->
-                            SmallButton(data.exercise(t).name, Modifier.fillMaxWidth(), color = if (t == id) C.Text else C.Knopf, textColor = if (t == id) C.Nacht else C.Text) {
+                            SmallButton(data.exercise(t).name, Modifier.fillMaxWidth(), color = if (t == id) C.Text else C.Bedien, textColor = if (t == id) C.Nacht else C.Text) {
                                 onChoose(t)
                                 vm.sheet = null
                             }
@@ -101,11 +104,10 @@ private fun ExerciseTrend(vm: AppViewModel, id: String, trained: List<String>, o
                 Arrangement.spacedBy(8.dp),
                 Alignment.CenterVertically,
             ) {
-                T(exercise.name, Modifier.weight(1f, fill = false), 17.sp, weight = FontWeight.SemiBold, maxLines = 1)
-                LineIcon(Icons.DOWN, 18.dp)
+                T(exercise.name, Modifier.weight(1f, fill = false), 16.sp, C.Leise, maxLines = 1)
+                LineIcon(Icons.DOWN, 18.dp, C.Leise)
             }
-            if (points.isNotEmpty()) Num("${oneDigit(points.last().value)} $unit", size = 40.sp, weight = FontWeight.SemiBold)
-        }
+        if (points.isNotEmpty()) Num("${oneDigit(points.last().value)} $unit", size = 52.sp, weight = FontWeight.SemiBold)
         if (points.isEmpty()) {
             T("Für ein geschätztes Maximum brauche ich einen Satz mit höchstens 10 Wiederholungen.", size = 15.sp, color = C.Leise)
         } else {
@@ -120,8 +122,8 @@ private fun ExerciseTrend(vm: AppViewModel, id: String, trained: List<String>, o
                 },
                 size = 15.sp, color = C.Leise,
             )
-            Box(Modifier.clickable(onClickLabel = "Verlauf öffnen") { vm.open(Screen.ExerciseInfo(id, history = true)) }) {
-                LineChart(points, unit, 150.dp)
+            Box(Modifier.padding(top = 12.dp, bottom = 8.dp).clickable(onClickLabel = "Verlauf öffnen") { vm.open(Screen.ExerciseInfo(id, history = true)) }) {
+                LineChart(points, unit, 150.dp, label = false)
             }
         }
     }
@@ -136,17 +138,19 @@ private fun NextWeek(vm: AppViewModel, plan: Plan) {
     var dropped by remember(plan.id) { mutableStateOf(emptySet<String>()) }
     val open = advice.filter { it.applicable && !it.applied }
     val chosen = open.filter { it.title !in dropped }
-    Heading("Nächste Woche")
     val deload = advice.firstOrNull { it.kind == AdviceKind.DELOAD }
-    Tip(if (deload != null) "${deload.title}. ${deload.reason}" else "Das steht an. Tipp weg, was du nicht willst.")
-    Column {
+    Tip {
+        T(if (deload != null) (if (deload.applicable) "${deload.title}?" else "Nächste Woche ist Deload dran.") else "Das steht nächste Woche an.", size = 15.sp, color = C.Nacht, weight = FontWeight.SemiBold)
+        T(deload?.reason ?: "Tipp weg, was du nicht willst.", size = 15.sp, color = C.Nacht)
+    }
+    Card(vertical = 12.dp) {
         advice.filter { it.kind != AdviceKind.DELOAD || it.applicable }.forEach { a ->
             val on = a in chosen
             Row(
-                Modifier.fillMaxWidth().heightIn(min = 60.dp)
+                Modifier.fillMaxWidth().heightIn(min = 68.dp)
                     .then(if (a in open) Modifier.clickable(onClickLabel = if (on) "Abwählen" else "Auswählen") { dropped = if (on) dropped + a.title else dropped - a.title } else Modifier)
-                    .padding(vertical = 6.dp),
-                Arrangement.spacedBy(10.dp),
+                    .padding(vertical = 10.dp),
+                Arrangement.spacedBy(12.dp),
                 Alignment.CenterVertically,
             ) {
                 Box(Modifier.size(22.dp)) { if (on || a.applied) LineIcon(Icons.CHECK, 22.dp, if (a.applied) C.Leise else C.Lachs) }
@@ -156,13 +160,12 @@ private fun NextWeek(vm: AppViewModel, plan: Plan) {
                 }
                 Column(horizontalAlignment = Alignment.End) {
                     T(a.kind.label, size = 13.sp, color = adviceColor(a.kind), weight = FontWeight.SemiBold)
-                    Num(a.change, size = 17.sp)
+                    Num(a.change, size = 19.sp)
                 }
             }
-            Divider()
         }
     }
-    if (chosen.isNotEmpty()) BigButton("In den Plan übernehmen") { vm.applyAdvice(plan, chosen) }
+    if (chosen.isNotEmpty()) SmallButton("Empfehlungen in den Plan übernehmen", Modifier.fillMaxWidth()) { vm.applyAdvice(plan, chosen) }
 }
 
 private fun adviceColor(kind: AdviceKind) = when (kind) {
@@ -172,8 +175,9 @@ private fun adviceColor(kind: AdviceKind) = when (kind) {
     AdviceKind.HALTEN -> C.Leise
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Week(vm: AppViewModel) {
+private fun Week(vm: AppViewModel) = Card(gap = 16.dp) {
     val data = vm.data
     var back by rememberSaveable { mutableIntStateOf(0) }
     var volume by rememberSaveable { mutableStateOf(false) }
@@ -190,11 +194,11 @@ private fun Week(vm: AppViewModel) {
             },
             Modifier.weight(1f),
         )
-        IconButton(Icons.BACK, "Woche davor", size = 44.dp) { back++ }
+        IconButton(Icons.BACK, "Woche davor") { back++ }
         Spacer(Modifier.width(8.dp))
-        IconButton(Icons.NEXT, "Woche danach", size = 44.dp, tint = if (back == 0) C.Linie else C.Text) { if (back > 0) back-- }
+        IconButton(Icons.NEXT, "Woche danach", tint = if (back == 0) C.Bedien else C.Text) { if (back > 0) back-- }
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Stat("${done.size}", if (done.size == 1) "Einheit" else "Einheiten")
         Stat(clockHours(done.sumOf { it.durationSec }), "Stunden")
         val kcal = done.mapNotNull { it.kcal }
@@ -202,22 +206,32 @@ private fun Week(vm: AppViewModel) {
         val skipped = sessions.count { it.skipped }
         if (skipped > 0) Stat("$skipped", "ausgelassen")
     }
-    Segmented(listOf("Sätze", "Volumen"), if (volume) 1 else 0) { volume = it == 1 }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            T("Je Muskel", weight = FontWeight.SemiBold)
+            if (!volume) T("Strich = Ziel ab ${WeekAdvice.FEW_SETS} Sätzen", size = 14.sp, color = C.Leise)
+        }
+        QuietChip("Sätze", !volume) { volume = false }
+        QuietChip("Volumen", volume) { volume = true }
+    }
     Column {
-        val top = stats.maxOf { if (volume) it.volume else it.sets.toDouble() }.coerceAtLeast(1.0)
+        val top = stats.maxOf { if (volume) it.volume else it.sets.toDouble() }.coerceAtLeast(if (volume) 1.0 else WeekAdvice.MANY_SETS.toDouble())
         stats.sortedByDescending { if (volume) it.volume else it.sets.toDouble() }.forEach { s ->
             val value = if (volume) s.volume else s.sets.toDouble()
-            Row(Modifier.fillMaxWidth().height(26.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-                T(s.group.label, Modifier.width(76.dp), 14.sp)
-                Box(Modifier.weight(1f)) {
-                    if (value > 0) {
-                        Box(
-                            Modifier.fillMaxWidth((value / top).toFloat()).height(12.dp)
-                                .clip(RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp)).background(C.Lachs),
-                        )
+            Row(Modifier.fillMaxWidth().heightIn(min = 36.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                T(s.group.label, Modifier.width(76.dp), 15.sp)
+                Canvas(Modifier.weight(1f).height(20.dp)) {
+                    val bar = 10.dp.toPx()
+                    val y = (size.height - bar) / 2
+                    val round = CornerRadius(bar / 2)
+                    drawRoundRect(C.Knopf, Offset(0f, y), Size(size.width, bar), round)
+                    drawRoundRect(C.Lachs, Offset(0f, y), Size(size.width * (value / top).toFloat(), bar), round)
+                    if (!volume) {
+                        val goal = size.width * (WeekAdvice.FEW_SETS / top).toFloat()
+                        drawLine(C.Text, Offset(goal, 0f), Offset(goal, size.height), 2.dp.toPx())
                     }
                 }
-                Num(if (volume) "${thousands(value)} kg" else "${s.sets}", Modifier.width(if (volume) 72.dp else 28.dp), 17.sp, weight = FontWeight.SemiBold, align = TextAlign.End)
+                Num(if (volume) "${thousands(value)} kg" else "${s.sets}", Modifier.width(if (volume) 76.dp else 28.dp), 19.sp, weight = FontWeight.SemiBold, align = TextAlign.End)
             }
         }
     }
@@ -236,7 +250,7 @@ private fun details(s: Session): String = listOfNotNull(
 
 @Composable
 private fun SessionRow(s: Session, onClick: () -> Unit) = Row(
-    Modifier.fillMaxWidth().heightIn(min = 60.dp).clickable(onClick = onClick),
+    Modifier.fillMaxWidth().heightIn(min = 68.dp).clickable(onClick = onClick),
     Arrangement.spacedBy(12.dp),
     Alignment.CenterVertically,
 ) {
@@ -247,19 +261,27 @@ private fun SessionRow(s: Session, onClick: () -> Unit) = Row(
     LineIcon(Icons.NEXT, 20.dp, C.Leise)
 }
 
+/** Kennzahlen einer Einheit, je zwei nebeneinander. */
 @Composable
-private fun ColumnScope.SessionFacts(s: Session) {
-    Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-        Stat(clock(s.durationSec), "Dauer")
-        if (s.kind == SessionKind.KRAFT) Stat("${thousands(s.volume)} kg", "Volumen")
-        s.distanceKm?.let {
-            Stat("${kgText(it)} km", "Strecke")
-            if (it > 0) Stat(clock((s.durationSec / it).toLong()), "min je km")
+private fun SessionFacts(s: Session) = Card(gap = 20.dp) {
+    val sets = s.exercises.sumOf { e -> e.sets.count { it.kind != SetKind.AUFWAERMEN } }
+    val facts = listOfNotNull(
+        clock(s.durationSec) to "Dauer",
+        if (s.kind == SessionKind.KRAFT) "$sets" to (if (sets == 1) "Satz" else "Sätze") else null,
+        if (s.kind == SessionKind.KRAFT) "${thousands(s.volume)} kg" to "Bewegt" else null,
+        s.distanceKm?.let { "${kgText(it)} km" to "Strecke" },
+        s.distanceKm?.takeIf { it > 0 }?.let { clock((s.durationSec / it).toLong()) to "min je km" },
+        s.rounds?.let { "$it" to (if (it == 1) "Runde" else "Runden") },
+        s.kcal?.let { "${thousands(it)} kcal" to (if (s.source == Source.MANUELL) "Verbraucht, geschätzt" else "Verbraucht, ${s.source.label}") },
+        s.avgPulse?.let { "$it" to "Puls im Schnitt" },
+        s.maxPulse?.let { "$it" to "Höchster Puls" },
+    )
+    facts.chunked(2).forEach { pair ->
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            pair.forEach { (value, label) -> Stat(value, label, Modifier.weight(1f), 34.sp) }
+            if (pair.size == 1) Spacer(Modifier.weight(1f))
         }
-        s.rounds?.let { Stat("$it", if (it == 1) "Runde" else "Runden") }
-        s.kcal?.let { Stat("$it", if (s.source == Source.MANUELL) "kcal, geschätzt" else "kcal, ${s.source.label}") }
     }
-    if (s.avgPulse != null) T("Puls im Schnitt ${s.avgPulse}" + (s.maxPulse?.let { ", höchstens $it" } ?: ""), size = 15.sp, color = C.Leise)
 }
 
 @Composable
@@ -281,7 +303,7 @@ fun SessionInfoScreen(vm: AppViewModel, id: String) {
         s.exercises.forEach { log ->
             val exercise = vm.data.exercise(log.exerciseId)
             Card(onClick = { vm.open(Screen.ExerciseInfo(exercise.id, history = true)) }) {
-                T(exercise.name, weight = FontWeight.SemiBold)
+                T(exercise.name, Modifier.padding(bottom = 8.dp), 17.sp, weight = FontWeight.SemiBold)
                 SetTable(log, exercise)
             }
         }
@@ -291,45 +313,81 @@ fun SessionInfoScreen(vm: AppViewModel, id: String) {
 @Composable
 fun SummaryScreen(vm: AppViewModel, screen: Screen.Summary) {
     val s = vm.data.sessions.firstOrNull { it.id == screen.sessionId } ?: return
-    var applied by remember { mutableStateOf(false) }
-    Page(
-        "Geschafft!",
-        onBack = { vm.back() },
-        bottom = { BigButton("Fertig") { vm.tab(Screen.Training) } },
-    ) {
-        T("${s.title}, ${dayText(s.startedAt)}", color = C.Leise)
-        SessionFacts(s)
-        if (s.kcal == null) T("Für die Kalorien fehlt dein Körpergewicht. Trag es im Bereich Körper ein.", size = 15.sp, color = C.Leise)
-        if (screen.records.isNotEmpty()) {
-            Tip {
-                T("Neuer Bestwert!", size = 17.sp, color = C.Nacht, weight = FontWeight.SemiBold)
-                screen.records.forEach { T("${it.exercise}: ${it.text}", size = 15.sp, color = C.Nacht) }
+    var answered by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
+        ScrollArea {
+            Column(Modifier.padding(top = 36.dp), Arrangement.spacedBy(8.dp)) {
+                Title("Geschafft!")
+                T("${s.title}, ${dayText(s.startedAt)}", size = 15.sp, color = C.Leise)
             }
-        } else {
-            Tip("Gut gemacht. Iss was und schlaf, am besten bei Dunkelheit.")
-        }
-        val day = screen.changedDay
-        if (day != null) {
-            Card {
-                Heading("Im Training geändert")
-                T("So sähe ${day.name} mit deinen Änderungen aus:", Modifier.padding(vertical = 4.dp), 15.sp, C.Leise)
-                day.items.forEach { T("${vm.data.exercise(it.exerciseId).name}: ${it.sets} ${if (it.sets == 1) "Satz" else "Sätze"}", size = 15.sp) }
-                SmallButton(
-                    if (applied) "Übernommen" else "In den Plan übernehmen",
-                    Modifier.fillMaxWidth().padding(top = 10.dp),
-                    if (applied) Icons.CHECK else null,
-                ) {
-                    if (!applied) vm.applyDay(day)
-                    applied = true
+            SessionFacts(s)
+            if (s.kcal == null) T("Für die Kalorien fehlt dein Körpergewicht. Trag es im Bereich Körper ein.", size = 15.sp, color = C.Leise)
+            if (screen.records.isNotEmpty()) {
+                Tip {
+                    T("Neuer Bestwert!", size = 15.sp, color = C.Nacht, weight = FontWeight.SemiBold)
+                    screen.records.forEach { T("${it.exercise}: ${it.text}", size = 15.sp, color = C.Nacht) }
+                }
+            } else {
+                Tip("Gut gemacht. Iss was und schlaf, am besten bei Dunkelheit.")
+            }
+            val day = screen.changedDay
+            if (day != null && !answered) {
+                val old = remember(day) { vm.data.plans.flatMap { it.days }.firstOrNull { it.id == day.id } }
+                Card(gap = 16.dp) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Heading("Im Training geändert")
+                        old?.let { changes(vm.data, it, day) }.orEmpty().forEach { T(it, size = 15.sp, color = C.Leise) }
+                        T("Ab jetzt immer so?", size = 15.sp, color = C.Leise)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        SmallButton("Nur heute", Modifier.weight(1f)) { answered = true }
+                        SmallButton("In den Plan", Modifier.weight(1f), color = C.Bedien) {
+                            vm.applyDay(day)
+                            answered = true
+                            vm.message = Message("${day.name} ist im Plan geändert")
+                        }
+                    }
+                }
+            }
+            val done = s.exercises.filter { it.sets.isNotEmpty() }
+            if (done.isNotEmpty()) {
+                Card(vertical = 8.dp) {
+                    done.forEach { log ->
+                        val exercise = vm.data.exercise(log.exerciseId)
+                        val best = log.sets.filter { !it.failed && it.kind != SetKind.AUFWAERMEN }.maxWithOrNull(compareBy({ it.kg }, { it.reps }))
+                        val record = screen.records.any { it.exercise == exercise.name }
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = "Verlauf öffnen") { vm.open(Screen.ExerciseInfo(exercise.id, history = true)) },
+                            Arrangement.spacedBy(12.dp),
+                            Alignment.CenterVertically,
+                        ) {
+                            T(exercise.name, Modifier.weight(1f), weight = FontWeight.Medium)
+                            Num(best?.let { setText(exercise, it.kg, it.reps) } ?: "–", size = 20.sp, color = if (record) C.Text else C.Leise)
+                        }
+                    }
                 }
             }
         }
-        s.exercises.forEach { log ->
-            val exercise = vm.data.exercise(log.exerciseId)
-            Card {
-                T(exercise.name, weight = FontWeight.SemiBold)
-                SetTable(log, exercise)
-            }
-        }
+        BigButton("Fertig", Modifier.padding(top = 12.dp, bottom = 24.dp)) { vm.tab(Screen.Training) }
     }
+}
+
+/** Sagt in kurzen Sätzen, was heute anders war als im Plan. */
+internal fun changes(data: AppData, old: PlanDay, new: PlanDay): List<String> {
+    val gone = old.items.filter { o -> new.items.none { it.id == o.id } }.map { "${data.exercise(it.exerciseId).name} fiel aus." }
+    return new.items.mapNotNull { n ->
+        val name = data.exercise(n.exerciseId).name
+        val o = old.items.firstOrNull { it.id == n.id } ?: return@mapNotNull "$name kam dazu."
+        val diff = n.sets - o.sets
+        val sets = when {
+            diff == 0 -> null
+            abs(diff) == 1 -> "einen Satz ${if (diff > 0) "mehr" else "weniger"}"
+            else -> "${abs(diff)} Sätze ${if (diff > 0) "mehr" else "weniger"}"
+        }
+        when {
+            n.exerciseId != o.exerciseId -> "$name statt ${data.exercise(o.exerciseId).name}" + (sets?.let { ", $it." } ?: ".")
+            sets != null -> "$name hatte $sets."
+            else -> null
+        }
+    } + gone
 }

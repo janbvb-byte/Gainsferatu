@@ -9,12 +9,14 @@ import de.gainsferatu.app.data.LoggedExercise
 import de.gainsferatu.app.data.LoggedSet
 import de.gainsferatu.app.data.Measurement
 import de.gainsferatu.app.data.Plan
+import de.gainsferatu.app.data.Running
 import de.gainsferatu.app.data.Session
 import de.gainsferatu.app.data.SetKind
 import de.gainsferatu.app.data.Settings
 import de.gainsferatu.app.data.StarterPlans
 import de.gainsferatu.app.domain.Past
 import de.gainsferatu.app.domain.Rules
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -24,6 +26,8 @@ import org.junit.Test
 import java.time.LocalDate
 
 class RulesTest {
+    private val json = Json { ignoreUnknownKeys = true }
+
     private val settings = Settings()
     private val bench = Catalog.byId.getValue("bankdruecken")
     private val squat = Catalog.byId.getValue("kniebeuge")
@@ -173,5 +177,22 @@ class RulesTest {
             assertTrue(it.repMin <= it.repMax)
         }
         Settings().hiitExercises.forEach { assertNotNull(it, Catalog.byId[it]) }
+    }
+
+    @Test
+    fun `Aufwaermen rundet auf ladbares Gewicht und laesst sinnlose Stufen weg`() {
+        val bench = Catalog.byId.getValue("bankdruecken")
+        assertEquals(listOf(50.0 to 5, 70.0 to 3, 85.0 to 2), Rules.warmup(bench, 100.0, Settings()))
+        // Leichter als die leere Stange geht nicht.
+        assertEquals(listOf(20.0 to 5, 22.5 to 2), Rules.warmup(bench, 27.5, Settings()))
+        assertEquals(emptyList<Pair<Double, Int>>(), Rules.warmup(bench, 20.0, Settings()))
+    }
+
+    @Test
+    fun `Laufende Einheit aus Version 0_2_0 bleibt lesbar`() {
+        val old = """{"session":{"planId":"p","dayId":"d","title":"Push A","startedAt":1,"deload":false,"items":[{"exerciseId":"bankdruecken","repMin":6,"repMax":8,"restSec":150,"sets":[{"kg":82.5,"reps":8,"restSec":150}]}],"restEndsAt":5}}"""
+        val item = json.decodeFromString<Running>(old).session!!.items.single()
+        assertEquals("", item.note)
+        assertEquals(0, item.movedSets)
     }
 }

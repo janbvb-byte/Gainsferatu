@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,7 +44,7 @@ private fun Enter(vm: AppViewModel, start: String, onPickFile: () -> Unit) {
     ) {
         Tip(vm.importError ?: "Füg den Link aus Alpha Progression ein oder schreib deinen Plan einfach hin.")
         Field("Link oder Plan als Text", text, placeholder = "https://alphaprogression.com/…", lines = 7) { text = it }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             SmallButton("Einfügen", Modifier.weight(1f)) {
                 val clip = context.getSystemService(ClipboardManager::class.java).primaryClip
                 clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.let { text = it.toString() }
@@ -77,12 +78,9 @@ private fun Preview(vm: AppViewModel, draft: ImportDraft) {
         draft.notes.forEach { T(it, size = 15.sp, color = C.Bernstein) }
         Segmented(listOf("Als Standard", "Nur speichern"), if (draft.standard) 0 else 1) { vm.importDraft = draft.copy(standard = it == 0) }
         draft.days.forEachIndexed { i, day ->
-            Column {
-                Heading(day.name)
-                day.lines.forEachIndexed { j, line ->
-                    Line(vm, line) { vm.sheet = { LineSheet(vm, i, j) } }
-                    Divider()
-                }
+            Card(vertical = 16.dp) {
+                Heading(day.name, Modifier.padding(bottom = 4.dp))
+                day.lines.forEachIndexed { j, line -> Line(vm, line) { vm.sheet = { LineSheet(vm, i, j) } } }
             }
         }
     }
@@ -91,9 +89,9 @@ private fun Preview(vm: AppViewModel, draft: ImportDraft) {
 @Composable
 private fun Line(vm: AppViewModel, line: ImportLine, onClick: () -> Unit) {
     val exercise = line.match.exercise
-    val color = if (line.include) C.Text else C.Linie
+    val color = if (line.include) C.Text else C.Bedien
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(onClickLabel = "Zuordnung ändern", onClick = onClick),
+        Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(vertical = 6.dp).clickable(onClickLabel = "Zuordnung ändern", onClick = onClick),
         Arrangement.spacedBy(12.dp),
         Alignment.CenterVertically,
     ) {

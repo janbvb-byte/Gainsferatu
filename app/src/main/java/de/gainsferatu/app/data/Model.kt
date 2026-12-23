@@ -136,6 +136,8 @@ data class LoggedExercise(
     val repMax: Int,
     val sets: List<LoggedSet>,
     val maxAttempt: Boolean = false,
+    /** Eigene Notiz aus dieser Einheit. Sie erscheint beim nächsten Mal wieder. */
+    val note: String = "",
 ) {
     val workSets: List<LoggedSet> get() = sets.filter { it.kind == SetKind.ARBEIT && !it.failed }
 }
@@ -164,8 +166,9 @@ data class Session(
     val avgPulse: Int? = null,
     val maxPulse: Int? = null,
 ) {
+    /** Bewegtes Gewicht ohne Aufwärmsätze und Fehlversuche. */
     val volume: Double
-        get() = exercises.sumOf { e -> e.sets.filter { !it.failed }.sumOf { it.kg * it.reps } }
+        get() = exercises.sumOf { e -> e.sets.filter { it.kind != SetKind.AUFWAERMEN && !it.failed }.sumOf { it.kg * it.reps } }
 }
 
 @Serializable
@@ -252,11 +255,26 @@ data class ActiveItem(
     /** Normale Sätze, falls der Max-Versuch vor dem ersten Satz zurückgenommen wird. */
     val normalSets: List<ActiveSet>? = null,
     val superset: Boolean = false,
+    val note: String = "",
+    /** Die Übung wurde mittendrin ersetzt, hier liegen nur noch ihre fertigen Sätze. */
+    val replaced: Boolean = false,
+    /** Arbeitssätze, die vor dem Ersetzen schon mit der alten Übung geschafft waren. */
+    val movedSets: Int = 0,
 ) {
     val openIndex: Int get() = sets.indexOfFirst { it.state == SetState.OFFEN }
     val done: Boolean get() = openIndex < 0
     val skipped: Boolean get() = sets.isNotEmpty() && sets.all { it.state == SetState.AUSGELASSEN }
     val untouched: Boolean get() = sets.all { it.state == SetState.OFFEN }
+    val workCount: Int get() = sets.count { it.kind == SetKind.ARBEIT }
+
+    /** Wievielter Satz seiner Art, ab 1. Aufwärmsätze zählen getrennt. */
+    fun setNumber(index: Int): Int = sets.take(index + 1).count { it.kind == sets[index].kind }
+
+    fun setLabel(index: Int): String = when (sets[index].kind) {
+        SetKind.ARBEIT -> "Satz ${setNumber(index)}"
+        SetKind.AUFWAERMEN -> "Aufw. ${setNumber(index)}"
+        SetKind.VERSUCH -> "Versuch ${setNumber(index)}"
+    }
 }
 
 @Serializable
@@ -273,6 +291,7 @@ data class ActiveSession(
     val pausedAt: Long? = null,
     val pausedTotal: Long = 0,
     val restEndsAt: Long? = null,
+    val restStartedAt: Long? = null,
 ) {
     fun elapsedMs(now: Long): Long = ((pausedAt ?: now) - startedAt - pausedTotal).coerceAtLeast(0)
 
@@ -293,7 +312,7 @@ data class ActiveSession(
         if (current !in items.indices) return null
         val group = supersetOf(current)
         if (group.first == group.last) return null
-        return group.filter { !items[it].done }.minByOrNull { i -> items[i].sets.count { it.state != SetState.OFFEN } }
+        return group.filter { !items[it].done }.minByOrNull { i -> items[i].sets.count { it.kind == SetKind.ARBEIT && it.state != SetState.OFFEN } }
     }
 }
 
@@ -326,6 +345,6 @@ data class Backup(
 ) {
     companion object {
         const val APP = "gainsferatu"
-        const val VERSION = 2
+        const val VERSION = 3
     }
 }

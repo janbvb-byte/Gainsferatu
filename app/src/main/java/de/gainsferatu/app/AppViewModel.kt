@@ -324,7 +324,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     when {
                         i == open -> done
                         // Ohne Verlauf übernimmt der nächste Satz, was gerade geschafft wurde.
-                        i == open + 1 && set.state == SetState.OFFEN && state == SetState.FERTIG &&
+                        i == open + 1 && set.state == SetState.OFFEN && state == SetState.FERTIG && done.kind == SetKind.ARBEIT &&
                             (set.source == FIRST_TIME || set.source == AS_BEFORE) ->
                             set.copy(kg = done.kg, reps = done.reps, rpe = done.rpe, source = AS_BEFORE)
                         else -> set
@@ -355,8 +355,65 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun addSet() {
         val s = running.session ?: return
         val a = s.items.getOrNull(s.current) ?: return
-        val new = newSet(a.exerciseId, a.repMin, a.repMax, a.restSec, a.sets.size, s.deload, a.sets.lastOrNull())
+        val new = newSet(a.exerciseId, a.repMin, a.repMax, a.restSec, a.workCount, s.deload, a.sets.lastOrNull { it.kind == SetKind.ARBEIT })
         item(s.current) { it.copy(sets = it.sets + new) }
+    }
+
+    /** Setzt leichtere Sätze vor den ersten offenen Arbeitssatz. */
+    fun addWarmup() {
+        val s = running.session ?: return
+        val a = s.items.getOrNull(s.current) ?: return
+        val at = a.sets.indexOfFirst { it.kind == SetKind.ARBEIT && it.state == SetState.OFFEN }
+        if (at < 0) return
+        val steps = Rules.warmup(data.exercise(a.exerciseId), a.sets[at].kg, data.settings)
+        if (steps.isEmpty()) {
+            message = Message("Das Gewicht ist so leicht, dafür brauchst du keine Aufwärmsätze.")
+            return
+        }
+        val sets = steps.map { (kg, reps) -> ActiveSet(kg = kg, reps = reps, rpe = 6, kind = SetKind.AUFWAERMEN, source = "Zum Aufwärmen", restSec = WARMUP_REST) }
+        item(s.current) { it.copy(sets = it.sets.take(at) + sets + it.sets.drop(at)) }
+    }
+
+    fun removeWarmup() {
+        val s = running.session ?: return
+        item(s.current) { a -> a.copy(sets = a.sets.filter { it.kind != SetKind.AUFWAERMEN || it.state != SetState.OFFEN }) }
+    }
+
+    fun setNote(text: String) {
+        val s = running.session ?: return
+        item(s.current) { it.copy(note = text.trim()) }
+    }
+
+    /** Tauscht die aktuelle Übung für heute. Fertige Sätze bleiben bei der alten Übung stehen. */
+    fun replaceExercise(id: String) {
+        val s = running.session ?: return
+        val index = s.current
+        val old = s.items.getOrNull(index) ?: return
+        val sets = old.normalSets ?: old.sets
+        val exercise = data.exercise(id)
+        val sameUnit = exercise.timed == data.exercise(old.exerciseId).timed
+        val left = sets.count { it.kind == SetKind.ARBEIT && it.state == SetState.OFFEN }.coerceAtLeast(1)
+        val repMin = if (sameUnit) old.repMin else if (exercise.timed) 30 else 8
+        val repMax = if (sameUnit) old.repMax else if (exercise.timed) 60 else 12
+        val finished = sets.filter { it.state == SetState.FERTIG || it.state == SetState.FEHLVERSUCH }
+        val new = ActiveItem(
+            planItemId = old.planItemId,
+            exerciseId = id,
+            repMin = repMin,
+            repMax = repMax,
+            restSec = old.restSec,
+            superset = old.superset,
+            movedSets = old.movedSets + finished.count { it.kind == SetKind.ARBEIT },
+            sets = (0 until left).map { newSet(id, repMin, repMax, old.restSec, it, s.deload, null) },
+        )
+        val kept = if (finished.isEmpty()) {
+            emptyList()
+        } else {
+            val group = s.supersetOf(index)
+            listOf(old.copy(sets = finished, planItemId = null, replaced = true, superset = group.first != group.last))
+        }
+        stopRest()
+        session { it.copy(items = it.items.take(index) + kept + new + it.items.drop(index + 1), current = index + kept.size) }
     }
 
     fun skipItem() {
@@ -405,11 +462,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val (i, j) = nextOpen() ?: return ""
         val a = s.items[i]
         val exercise = data.exercise(a.exerciseId)
-        return "${exercise.name}, Satz ${j + 1}: ${setText(exercise, a.sets[j].kg, a.sets[j].reps)}"
+        return "${exercise.name}, ${a.setLabel(j)}: ${setText(exercise, a.sets[j].kg, a.sets[j].reps)}"
     }
 
     private fun startRest(seconds: Int) {
         if (seconds <= 0) return stopRest()
+        session { it.copy(restStartedAt = now()) }
         setRest(now() + seconds * 1000L)
     }
 
@@ -429,7 +487,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun stopRest() {
-        if (running.session?.restEndsAt != null) session { it.copy(restEndsAt = null) }
+        if (running.session?.restEndsAt != null) session { it.copy(restEndsAt = null, restStartedAt = null) }
         RestAlarm.cancel(getApplication())
     }
 
@@ -481,13 +539,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         stopRest()
         val exercises = s.items.mapNotNull { a ->
             val sets = a.sets.filter { it.state == SetState.FERTIG || it.state == SetState.FEHLVERSUCH }
-            if (sets.isEmpty()) return@mapNotNull null
+            if (sets.isEmpty() && a.note.isEmpty()) return@mapNotNull null
             LoggedExercise(
                 exerciseId = a.exerciseId,
                 repMin = a.repMin,
                 repMax = a.repMax,
                 maxAttempt = a.maxGoal != null,
                 sets = sets.map { LoggedSet(it.kg, it.reps, it.rpe, it.kind, failed = it.state == SetState.FEHLVERSUCH) },
+                note = a.note,
             )
         }
         // Wurde das Beenden vergessen, zählt die Zeit nur bis zum letzten Satz.
@@ -516,7 +575,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     if (p.id != s.planId || index < 0) return@map p
                     val used = p.days[index].let { day ->
                         // Eine übernommene Empfehlung gilt genau einmal. Ein Deload verbraucht sie nicht.
-                        val done = if (s.deload) emptySet() else exercises.map { it.exerciseId }.toSet()
+                        val done = if (s.deload) emptySet() else exercises.filter { it.sets.isNotEmpty() }.map { it.exerciseId }.toSet()
                         day.copy(items = day.items.map { if (it.exerciseId in done) it.copy(useTip = false) else it })
                     }
                     p.copy(nextDay = (index + 1) % p.days.size, days = p.days.toMutableList().also { it[index] = used })
@@ -530,6 +589,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun records(session: Session): List<Record> = session.exercises.mapNotNull { e ->
+        if (e.workSets.isEmpty() && !e.maxAttempt) return@mapNotNull null
         val exercise = data.exercise(e.exerciseId)
         val before = Rules.past(data, e.exerciseId)
         if (before.isEmpty()) return@mapNotNull null
@@ -553,12 +613,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val day = data.plans.firstOrNull { it.id == s.planId }?.days?.firstOrNull { it.id == s.dayId }
             ?.let { d -> d.copy(items = d.items.map { it.copy(useTip = false) }) } ?: return null
         val items = s.items.mapNotNull { a ->
+            if (a.replaced) return@mapNotNull null
             val planned = day.items.firstOrNull { it.id == a.planItemId }
             if (a.maxGoal != null) return@mapNotNull planned
-            val count = a.sets.count { it.state != SetState.AUSGELASSEN }
+            val count = a.movedSets + a.sets.count { it.kind == SetKind.ARBEIT && it.state != SetState.AUSGELASSEN }
             when {
                 count == 0 -> null
-                planned != null -> planned.copy(sets = count)
+                planned != null -> planned.copy(exerciseId = a.exerciseId, sets = count, repMin = a.repMin, repMax = a.repMax)
                 else -> PlanItem(exerciseId = a.exerciseId, sets = count, repMin = a.repMin, repMax = a.repMax, restSec = a.restSec)
             }
         }
@@ -808,7 +869,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val oldRunning = running
         RestAlarm.cancel(getApplication())
         update { backup.data }
-        storeRunning(backup.running.copy(session = backup.running.session?.copy(restEndsAt = null)))
+        storeRunning(backup.running.copy(session = backup.running.session?.copy(restEndsAt = null, restStartedAt = null)))
         tab(Screen.Training)
         message = Message("Alles übernommen", "Rückgängig") {
             update { oldData }
@@ -829,6 +890,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         var healthGateway: (Application) -> HealthGateway = { HealthConnect(it) }
         var download: (String) -> String = AlphaProgression::download
 
+        const val WARMUP_REST = 60
         const val HIIT_LEAD_MS = 5_000L
         const val FIRST_TIME = "Zum ersten Mal"
         const val ADOPTED = "Empfehlung übernommen"

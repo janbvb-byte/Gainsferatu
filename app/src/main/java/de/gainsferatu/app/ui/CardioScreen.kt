@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -91,22 +92,26 @@ fun CardioScreen(vm: AppViewModel) {
         Segmented(listOf("HIIT", "Laufen"), tab) { tab = it }
         if (tab == 0) {
             val total = s.hiitRounds * s.hiitWork + (s.hiitRounds - 1) * s.hiitRest
-            Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(32.dp)) {
                 Stat(clock(total.toLong()), "Gesamtzeit")
                 Rules.hiitKcal(vm.data.bodyKg, s.hiitHard, total.toLong())?.let { Stat("$it", "kcal, geschätzt") }
             }
-            CountRow("Runden", "${s.hiitRounds}", { vm.settings { it.copy(hiitRounds = (it.hiitRounds - 1).coerceAtLeast(1)) } }, { vm.settings { it.copy(hiitRounds = (it.hiitRounds + 1).coerceAtMost(50)) } })
-            CountRow("Arbeit", clock(s.hiitWork.toLong()), { vm.settings { it.copy(hiitWork = (it.hiitWork - 5).coerceAtLeast(5)) } }, { vm.settings { it.copy(hiitWork = (it.hiitWork + 5).coerceAtMost(600)) } })
-            CountRow("Pause", clock(s.hiitRest.toLong()), { vm.settings { it.copy(hiitRest = (it.hiitRest - 5).coerceAtLeast(0)) } }, { vm.settings { it.copy(hiitRest = (it.hiitRest + 5).coerceAtMost(600)) } })
+            Card(gap = 12.dp) {
+                CountRow("Runden", "${s.hiitRounds}", { vm.settings { it.copy(hiitRounds = (it.hiitRounds - 1).coerceAtLeast(1)) } }, { vm.settings { it.copy(hiitRounds = (it.hiitRounds + 1).coerceAtMost(50)) } })
+                CountRow("Arbeit", clock(s.hiitWork.toLong()), { vm.settings { it.copy(hiitWork = (it.hiitWork - 5).coerceAtLeast(5)) } }, { vm.settings { it.copy(hiitWork = (it.hiitWork + 5).coerceAtMost(600)) } })
+                CountRow("Pause", clock(s.hiitRest.toLong()), { vm.settings { it.copy(hiitRest = (it.hiitRest - 5).coerceAtLeast(0)) } }, { vm.settings { it.copy(hiitRest = (it.hiitRest + 5).coerceAtMost(600)) } })
+            }
             Segmented(listOf("Moderat", "Hart"), if (s.hiitHard) 1 else 0) { i -> vm.settings { it.copy(hiitHard = i == 1) } }
             Heading("Übungen im Wechsel")
-            Column {
-                s.hiitExercises.forEachIndexed { i, id ->
-                    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-                        ExerciseThumb(vm.data.exercise(id))
-                        T(vm.data.exercise(id).name, Modifier.weight(1f), weight = FontWeight.Medium)
-                        IconButton(Icons.CLOSE, "Entfernen", color = Color.Transparent, tint = C.Leise) {
-                            vm.settings { it.copy(hiitExercises = it.hiitExercises.filterIndexed { n, _ -> n != i }) }
+            if (s.hiitExercises.isNotEmpty()) {
+                Card(vertical = 8.dp) {
+                    s.hiitExercises.forEachIndexed { i, id ->
+                        Row(Modifier.fillMaxWidth().heightIn(min = 68.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+                            ExerciseThumb(vm.data.exercise(id))
+                            T(vm.data.exercise(id).name, Modifier.weight(1f), weight = FontWeight.Medium)
+                            IconButton(Icons.CLOSE, "Entfernen", color = Color.Transparent, tint = C.Leise) {
+                                vm.settings { it.copy(hiitExercises = it.hiitExercises.filterIndexed { n, _ -> n != i }) }
+                            }
                         }
                     }
                 }
@@ -153,13 +158,15 @@ private fun HiitRunning(vm: AppViewModel, run: HiitRun) {
         "Ausdauer",
         onBack = { vm.sheet = { StopHiit(vm) } },
         bottom = {
-            BigButton(if (paused) "Weiter" else "Anhalten") { vm.toggleHiit() }
-            SmallButton("Beenden", Modifier.fillMaxWidth()) { vm.sheet = { StopHiit(vm) } }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                SmallButton("Beenden", Modifier.width(104.dp), height = 60.dp, padding = 8.dp) { vm.sheet = { StopHiit(vm) } }
+                BigButton(if (paused) "Weiter" else "Anhalten", Modifier.weight(1f), C.Text, C.Nacht) { vm.toggleHiit() }
+            }
         },
     ) {
         val work = phase.kind == HiitPhase.Kind.ARBEIT
         Column(
-            Modifier.fillMaxWidth().heightIn(min = 300.dp).clip(RoundedCornerShape(16.dp)).background(if (work) C.Rot else C.Karte).padding(16.dp),
+            Modifier.fillMaxWidth().heightIn(min = 300.dp).clip(RoundedCornerShape(28.dp)).background(if (work) C.Rot else C.Karte).padding(16.dp),
             Arrangement.Center,
             Alignment.CenterHorizontally,
         ) {
@@ -172,17 +179,32 @@ private fun HiitRunning(vm: AppViewModel, run: HiitRun) {
             }
             T(if (paused) "Angehalten" else label, size = 26.sp, weight = FontWeight.SemiBold, align = TextAlign.Center)
         }
-        Column {
-            val from = if (phase.kind == HiitPhase.Kind.VORLAUF) 0 else phase.round + 1
-            (from until run.rounds).take(3).forEach { r ->
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                    T(name(vm.data, run.exercises, r), Modifier.weight(1f))
-                    Num(clock(run.workSec.toLong()), weight = FontWeight.SemiBold)
+        val next = upcoming(vm.data, run, phase).take(3)
+        if (next.isNotEmpty()) {
+            Card(vertical = 8.dp) {
+                next.forEach { (label, seconds) ->
+                    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+                        T(label, Modifier.weight(1f))
+                        Num(clock(seconds.toLong()), size = 20.sp, weight = FontWeight.SemiBold)
+                    }
                 }
-                Divider()
             }
         }
     }
+}
+
+/** Was nach der laufenden Phase kommt, Arbeit und Pausen im Wechsel. */
+private fun upcoming(data: AppData, run: HiitRun, phase: HiitPhase): List<Pair<String, Int>> {
+    val all = (0 until run.rounds).flatMap { r ->
+        listOf(name(data, run.exercises, r) to run.workSec, "Pause" to run.restSec)
+    }.dropLast(1)
+    val passed = when (phase.kind) {
+        HiitPhase.Kind.VORLAUF -> 0
+        HiitPhase.Kind.ARBEIT -> phase.round * 2 + 1
+        HiitPhase.Kind.PAUSE -> phase.round * 2 + 2
+        HiitPhase.Kind.FERTIG -> all.size
+    }
+    return all.drop(passed).filter { it.second > 0 }
 }
 
 @Composable
