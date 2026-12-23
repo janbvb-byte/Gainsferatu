@@ -156,7 +156,7 @@ class RulesTest {
         listOf("", "hallo", "{}", "[1]", BackupCodec.encode(Backup(data = AppData())).dropLast(5)).forEach { text ->
             assertThrows(BackupException::class.java) { BackupCodec.decode(text) }
         }
-        val newer = BackupCodec.encode(Backup(version = 2, data = AppData()))
+        val newer = BackupCodec.encode(Backup(version = Backup.VERSION + 1, data = AppData()))
         assertTrue(assertThrows(BackupException::class.java) { BackupCodec.decode(newer) }.message!!.contains("neueren"))
     }
 

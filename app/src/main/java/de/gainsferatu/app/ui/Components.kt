@@ -308,6 +308,7 @@ fun Field(
     modifier: Modifier = Modifier,
     keyboard: KeyboardType = KeyboardType.Text,
     placeholder: String = "",
+    lines: Int = 1,
     onChange: (String) -> Unit,
 ) = Column(modifier, Arrangement.spacedBy(6.dp)) {
     T(label, size = 14.sp, color = C.Leise)
@@ -316,14 +317,16 @@ fun Field(
         onChange,
         Modifier.fillMaxWidth().semantics { contentDescription = label },
         textStyle = TextStyle(color = C.Text, fontSize = 17.sp, fontFamily = Barlow),
-        singleLine = true,
+        singleLine = lines == 1,
+        minLines = lines,
+        maxLines = if (lines == 1) 1 else lines * 2,
         cursorBrush = SolidColor(C.Lachs),
-        keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences, keyboardType = keyboard, imeAction = ImeAction.Done),
+        keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences, keyboardType = keyboard, imeAction = if (lines == 1) ImeAction.Done else ImeAction.Default),
         decorationBox = { inner ->
             Box(
                 Modifier.heightIn(min = 48.dp).border(1.dp, C.Linie, RoundedCornerShape(12.dp))
-                    .background(C.Karte, RoundedCornerShape(12.dp)).padding(horizontal = 14.dp),
-                Alignment.CenterStart,
+                    .background(C.Karte, RoundedCornerShape(12.dp)).padding(horizontal = 14.dp, vertical = if (lines == 1) 0.dp else 12.dp),
+                if (lines == 1) Alignment.CenterStart else Alignment.TopStart,
             ) {
                 if (value.isEmpty()) T(placeholder, size = 17.sp, color = C.Leise)
                 inner()

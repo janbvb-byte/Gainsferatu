@@ -1,18 +1,21 @@
 package de.gainsferatu.app
 
 import android.app.Application
+import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
 import de.gainsferatu.app.data.ActiveItem
 import de.gainsferatu.app.data.ActiveSession
 import de.gainsferatu.app.data.ActiveSet
 import de.gainsferatu.app.data.AppData
 import de.gainsferatu.app.data.Backup
 import de.gainsferatu.app.data.BackupCodec
+import de.gainsferatu.app.data.Equipment
 import de.gainsferatu.app.data.Exercise
 import de.gainsferatu.app.data.HiitRun
 import de.gainsferatu.app.data.LoggedExercise
@@ -30,15 +33,40 @@ import de.gainsferatu.app.data.Settings
 import de.gainsferatu.app.data.StarterPlans
 import de.gainsferatu.app.data.Store
 import de.gainsferatu.app.data.newId
+import de.gainsferatu.app.domain.Advice
+import de.gainsferatu.app.domain.AlphaProgression
+import de.gainsferatu.app.domain.ExerciseMatcher
+import de.gainsferatu.app.domain.HealthMerge
+import de.gainsferatu.app.domain.Match
+import de.gainsferatu.app.domain.PlanImport
+import de.gainsferatu.app.domain.PlanImportException
+import de.gainsferatu.app.domain.RawItem
 import de.gainsferatu.app.domain.Rules
+import de.gainsferatu.app.domain.WeekAdvice
+import de.gainsferatu.app.health.HealthConnect
+import de.gainsferatu.app.health.HealthGateway
+import de.gainsferatu.app.health.HealthState
+import de.gainsferatu.app.ui.LibraryMode
 import de.gainsferatu.app.ui.Screen
 import de.gainsferatu.app.ui.setText
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.IOException
 import java.time.LocalDate
 
 data class Message(val text: String, val action: String? = null, val onAction: () -> Unit = {})
 
 /** Ergebnis einer abgeschlossenen Einheit für den Abschluss-Bildschirm. */
 data class Record(val exercise: String, val text: String)
+
+data class ImportLine(val raw: RawItem, val match: Match, val include: Boolean = true)
+
+data class ImportDay(val name: String, val lines: List<ImportLine>)
+
+/** Vorschau eines gelesenen Plans, bis er gespeichert wird. */
+data class ImportDraft(val name: String, val days: List<ImportDay>, val notes: List<String>, val standard: Boolean = true)
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val store = Store(app.filesDir)
@@ -183,7 +211,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             repMin = item.repMin,
             repMax = item.repMax,
             restSec = item.restSec,
-            sets = (0 until count).map { newSet(item.exerciseId, item.repMin, item.repMax, item.restSec, it, deload, null) },
+            superset = item.superset,
+            sets = (0 until count).map { newSet(item.exerciseId, item.repMin, item.repMax, item.restSec, it, deload, null, item.useTip) },
         )
     }
 
@@ -195,6 +224,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         index: Int,
         deload: Boolean,
         previous: ActiveSet?,
+        useTip: Boolean = false,
     ): ActiveSet {
         val exercise = data.exercise(exerciseId)
         val past = Rules.normalPast(data, exerciseId)
@@ -202,7 +232,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val last = logged?.getOrNull(index) ?: logged?.last()
         if (last == null) {
             return ActiveSet(
-                kg = previous?.kg ?: if (exercise.bodyweight) 0.0 else startKg(exercise),
+                kg = previous?.kg ?: if (exercise.weightOptional) 0.0 else startKg(exercise),
                 reps = previous?.reps ?: repMin,
                 rpe = previous?.rpe ?: 8,
                 source = if (previous == null) FIRST_TIME else AS_BEFORE,
@@ -219,6 +249,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         val tip = Rules.suggest(exercise, repMin, repMax, index, past, data.settings)
+        if (useTip && tip != null) {
+            return ActiveSet(kg = tip.kg, reps = tip.reps, source = ADOPTED, restSec = restSec)
+        }
         return ActiveSet(
             kg = last.kg,
             reps = last.reps,
@@ -232,8 +265,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun startKg(exercise: Exercise): Double = when (exercise.equipment) {
-        de.gainsferatu.app.data.Equipment.LANGHANTEL -> 20.0
-        de.gainsferatu.app.data.Equipment.KURZHANTEL -> 10.0
+        Equipment.LANGHANTEL -> 20.0
+        Equipment.KURZHANTEL -> 10.0
         else -> 20.0
     }
 
@@ -300,7 +333,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         if (state == SetState.AUSGELASSEN) return
-        if (nextOpen() == null) stopRest() else startRest(done.restSec)
+        val partner = running.session?.nextInSuperset()
+        when {
+            nextOpen() == null -> stopRest()
+            // Mitten in der Runde eines Supersatzes geht es ohne Pause weiter.
+            partner != null && partner > index -> {
+                stopRest()
+                select(partner)
+            }
+            else -> startRest(done.restSec)
+        }
     }
 
     /** Öffnet einen erledigten oder ausgelassenen Satz wieder zum Ändern. */
@@ -339,7 +381,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             ),
             s.deload,
         ).copy(planItemId = null)
-        val at = if (s.items.isEmpty()) 0 else s.current + 1
+        val at = if (s.items.isEmpty()) 0 else s.supersetOf(s.current).last + 1
         session { it.copy(items = it.items.take(at) + new + it.items.drop(at), current = at) }
     }
 
@@ -353,6 +395,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun nextOpen(): Pair<Int, Int>? {
         val s = running.session ?: return null
         val current = s.items.getOrNull(s.current) ?: return null
+        s.nextInSuperset()?.let { return it to s.items[it].openIndex }
         if (!current.done) return s.current to current.openIndex
         return nextItem()?.let { it to s.items[it].openIndex }
     }
@@ -394,7 +437,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun continueAfterRest() {
         stopRest()
         val s = running.session ?: return
-        if (s.items.getOrNull(s.current)?.done == true) nextItem()?.let(::select)
+        val partner = s.nextInSuperset()
+        when {
+            partner != null -> select(partner)
+            s.items.getOrNull(s.current)?.done == true -> nextItem()?.let(::select)
+        }
     }
 
     fun togglePause() = session { s ->
@@ -466,7 +513,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 sessions = d.sessions + session,
                 plans = d.plans.map { p ->
                     val index = p.days.indexOfFirst { it.id == s.dayId }
-                    if (p.id == s.planId && index >= 0) p.copy(nextDay = (index + 1) % p.days.size) else p
+                    if (p.id != s.planId || index < 0) return@map p
+                    val used = p.days[index].let { day ->
+                        // Eine übernommene Empfehlung gilt genau einmal. Ein Deload verbraucht sie nicht.
+                        val done = if (s.deload) emptySet() else exercises.map { it.exerciseId }.toSet()
+                        day.copy(items = day.items.map { if (it.exerciseId in done) it.copy(useTip = false) else it })
+                    }
+                    p.copy(nextDay = (index + 1) % p.days.size, days = p.days.toMutableList().also { it[index] = used })
                 },
             )
         }
@@ -497,7 +550,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Der Trainingstag, wie er nach den Änderungen dieser Einheit aussähe, oder null ohne Änderung. */
     private fun changedDay(s: ActiveSession): PlanDay? {
         if (s.deload) return null
-        val day = data.plans.firstOrNull { it.id == s.planId }?.days?.firstOrNull { it.id == s.dayId } ?: return null
+        val day = data.plans.firstOrNull { it.id == s.planId }?.days?.firstOrNull { it.id == s.dayId }
+            ?.let { d -> d.copy(items = d.items.map { it.copy(useTip = false) }) } ?: return null
         val items = s.items.mapNotNull { a ->
             val planned = day.items.firstOrNull { it.id == a.planItemId }
             if (a.maxGoal != null) return@mapNotNull planned
@@ -517,8 +571,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun deleteSession(id: String) {
         val removed = data.sessions.firstOrNull { it.id == id } ?: return
-        update { d -> d.copy(sessions = d.sessions.filter { it.id != id }) }
-        message = Message("Einheit gelöscht", "Rückgängig") { update { it.copy(sessions = it.sessions + removed) } }
+        update { d -> d.copy(sessions = d.sessions.filter { it.id != id }, ignoredImports = ignore(d, id)) }
+        message = Message("Einheit gelöscht", "Rückgängig") {
+            update { it.copy(sessions = it.sessions + removed, ignoredImports = it.ignoredImports - id) }
+        }
     }
 
     // ---- HIIT und Laufen ----
@@ -587,8 +643,160 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         update { d -> d.copy(measurements = d.measurements.filter { it.id != measurement.id } + measurement) }
 
     fun deleteMeasurement(measurement: Measurement) {
-        update { d -> d.copy(measurements = d.measurements.filter { it.id != measurement.id }) }
-        message = Message("Messung gelöscht", "Rückgängig") { saveMeasurement(measurement) }
+        update { d -> d.copy(measurements = d.measurements.filter { it.id != measurement.id }, ignoredImports = ignore(d, measurement.id)) }
+        message = Message("Messung gelöscht", "Rückgängig") {
+            update { it.copy(ignoredImports = it.ignoredImports - measurement.id) }
+            saveMeasurement(measurement)
+        }
+    }
+
+    private fun ignore(d: AppData, id: String): Set<String> =
+        if (id.startsWith(HealthMerge.PREFIX)) d.ignoredImports + id else d.ignoredImports
+
+    // ---- Empfehlungen für die nächste Woche ----
+
+    fun applyAdvice(plan: Plan, chosen: List<Advice>) {
+        updatePlan(plan.id) { WeekAdvice.apply(data, it, chosen, LocalDate.now()) }
+        message = Message("In den Plan übernommen", "Rückgängig") { updatePlan(plan.id) { plan } }
+    }
+
+    // ---- Health Connect ----
+
+    private val gateway: HealthGateway = healthGateway(app)
+    var health by mutableStateOf<HealthState?>(null)
+        private set
+    var syncing by mutableStateOf(false)
+        private set
+    private var lastSync = 0L
+
+    /** Gleicht mit der Uhr ab. Ohne [force] höchstens alle fünf Minuten. */
+    fun syncHealth(force: Boolean = false) {
+        if (syncing || (!force && now() - lastSync < SYNC_PAUSE_MS)) return
+        syncing = true
+        viewModelScope.launch {
+            try {
+                val state = gateway.state()
+                health = state
+                if (state == HealthState.VERBUNDEN) {
+                    val snapshot = gateway.read(SYNC_DAYS)
+                    val merged = HealthMerge.apply(data, snapshot)
+                    if (merged != data) update { merged }
+                    lastSync = now()
+                    if (force) message = Message("Mit Health Connect abgeglichen")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Health Connect meldet Fehler je nach Android-Version mit ganz verschiedenen Typen.
+                Log.w("Gainsferatu", "Abgleich mit Health Connect fehlgeschlagen", e)
+                if (force) message = Message("Health Connect antwortet nicht. Versuch es später noch einmal.")
+            } finally {
+                syncing = false
+            }
+        }
+    }
+
+    // ---- Plan importieren ----
+
+    var importDraft by mutableStateOf<ImportDraft?>(null)
+    var importing by mutableStateOf(false)
+        private set
+    var importError by mutableStateOf<String?>(null)
+
+    /** Zeile der Vorschau, der gerade eine Übung aus der Bibliothek zugeordnet wird. */
+    private var assignTo: Pair<Int, Int>? = null
+
+    fun openImport(text: String = "") {
+        importDraft = null
+        importError = null
+        open(Screen.PlanImport(text))
+        if (AlphaProgression.code(text) != null) readPlan(text)
+    }
+
+    /** Liest einen Link von Alpha Progression, eine CSV-Tabelle oder freien Text. */
+    fun readPlan(text: String) {
+        if (importing) return
+        importError = null
+        importing = true
+        viewModelScope.launch {
+            try {
+                val code = AlphaProgression.code(text)
+                val raw = if (code == null) {
+                    PlanImport.parse(text)
+                } else {
+                    val page = withContext(Dispatchers.IO) { download(AlphaProgression.url(code)) }
+                    AlphaProgression.parse(page)
+                }
+                importDraft = ImportDraft(
+                    name = raw.name ?: "Importierter Plan",
+                    days = raw.days.map { d ->
+                        ImportDay(d.name, d.items.map { ImportLine(it, ExerciseMatcher.match(it.name, it.equipment, data.customExercises)) })
+                    },
+                    notes = raw.notes,
+                )
+            } catch (e: PlanImportException) {
+                importError = e.message
+            } catch (e: IOException) {
+                Log.w("Gainsferatu", "Plan nicht geladen", e)
+                importError = "Der Plan lässt sich gerade nicht laden. Prüf deine Internetverbindung."
+            } finally {
+                importing = false
+            }
+        }
+    }
+
+    fun chooseImport(day: Int, line: Int) {
+        assignTo = day to line
+        open(Screen.Library(LibraryMode.ZUORDNEN))
+    }
+
+    fun assignImport(exercise: Exercise) {
+        val (day, line) = assignTo ?: return
+        editImport(day, line) { it.copy(match = Match(exercise, true)) }
+    }
+
+    fun editImport(day: Int, line: Int, change: (ImportLine) -> ImportLine) {
+        val draft = importDraft ?: return
+        importDraft = draft.copy(
+            days = draft.days.mapIndexed { i, d ->
+                if (i != day) d else d.copy(lines = d.lines.mapIndexed { j, l -> if (j == line) change(l) else l })
+            },
+        )
+    }
+
+    fun saveImport() {
+        val draft = importDraft ?: return
+        val created = mutableMapOf<Pair<String, Equipment>, Exercise>()
+        val plan = Plan(
+            name = draft.name.trim().ifEmpty { "Importierter Plan" },
+            days = draft.days.map { d ->
+                PlanDay(
+                    name = d.name,
+                    items = d.lines.filter { it.include }.map { l ->
+                        val found = l.match.exercise
+                        val exercise = if (l.match.isNew) created.getOrPut(found.name to found.equipment) { saveExercise(found) } else found
+                        PlanItem(
+                            exerciseId = exercise.id,
+                            sets = l.raw.sets,
+                            repMin = l.raw.repMin,
+                            repMax = l.raw.repMax,
+                            restSec = l.raw.restSec ?: Rules.defaultRest(exercise, l.raw.repMin),
+                            superset = l.raw.superset,
+                        )
+                    },
+                )
+            }.filter { it.items.isNotEmpty() },
+        )
+        savePlan(plan)
+        if (draft.standard) makeStandard(plan.id)
+        importDraft = null
+        if (draft.standard) {
+            tab(Screen.Training)
+        } else {
+            tab(Screen.Training)
+            open(Screen.Plans)
+        }
+        message = Message("${plan.name} ist gespeichert")
     }
 
     // ---- Handywechsel ----
@@ -612,8 +820,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun now() = System.currentTimeMillis()
 
     companion object {
+        private const val SYNC_PAUSE_MS = 5 * 60_000L
+
+        /** Ältere Daten gibt Health Connect ohne Sonderrecht nicht heraus. */
+        private const val SYNC_DAYS = 30L
+
+        /** Nur für Tests austauschbar. */
+        var healthGateway: (Application) -> HealthGateway = { HealthConnect(it) }
+        var download: (String) -> String = AlphaProgression::download
+
         const val HIIT_LEAD_MS = 5_000L
         const val FIRST_TIME = "Zum ersten Mal"
+        const val ADOPTED = "Empfehlung übernommen"
         const val AS_BEFORE = "Wie der Satz davor"
         const val LAST_TIME = "Stand vom letzten Mal"
     }

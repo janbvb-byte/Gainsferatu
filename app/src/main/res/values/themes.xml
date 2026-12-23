@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="hintergrund">#12110F</color>
-    <color name="icon_hintergrund">#FFFFFF</color>
+    <color name="icon_hintergrund">#000000</color>
     <style name="Theme.Gainsferatu" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/hintergrund</item>
         <item name="android:statusBarColor">@android:color/transparent</item>

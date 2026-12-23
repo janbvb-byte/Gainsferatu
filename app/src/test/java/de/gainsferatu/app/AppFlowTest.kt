@@ -18,6 +18,13 @@ import androidx.compose.ui.test.performTextInput
 import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModelProvider
 import de.gainsferatu.app.data.AppData
+import de.gainsferatu.app.data.DayStat
+import de.gainsferatu.app.data.Source
+import de.gainsferatu.app.domain.BodyValue
+import de.gainsferatu.app.domain.HealthSnapshot
+import de.gainsferatu.app.domain.WatchWorkout
+import de.gainsferatu.app.health.HealthGateway
+import de.gainsferatu.app.health.HealthState
 import de.gainsferatu.app.data.Backup
 import de.gainsferatu.app.data.BackupCodec
 import de.gainsferatu.app.data.LoggedExercise
@@ -55,6 +62,10 @@ class AppFlowTest {
     @get:Rule(order = 0)
     val freshInstall = object : ExternalResource() {
         override fun before() {
+            // Kein Test spricht mit dem echten Health Connect oder dem Internet.
+            AppViewModel.healthGateway = { FakeHealth }
+            FakeHealth.state = HealthState.KEIN_ZUGRIFF
+            AppViewModel.download = { AlphaPage.html() }
             // Die Fabrik für ViewModels hält sonst die Application des vorigen Tests fest.
             ViewModelProvider.AndroidViewModelFactory::class.java.declaredFields
                 .filter { Modifier.isStatic(it.modifiers) && it.type == ViewModelProvider.AndroidViewModelFactory::class.java }
@@ -353,5 +364,120 @@ class AppFlowTest {
         rule.onAllNodesWithText("Letztes Mal: ", substring = true).onFirst().performScrollTo().performClick()
         assertEquals(Screen.ExerciseInfo("bankdruecken", history = true), vm.screen)
         assertTrue(rule.onAllNodesWithText("Getestetes Max").fetchSemanticsNodes().isNotEmpty())
+    }
+
+    @Test
+    fun `Plan aus Alpha Progression teilen, pruefen und mit Supersatz trainieren`() {
+        rule.runOnUiThread { vm.openImport("Mein Plan: https://alphaprogression.com/21PHYy") }
+        rule.waitUntil(10_000) { vm.importDraft != null }
+        shot("30-import-vorschau")
+        rule.onNodeWithText("Alle 29 Übungen erkannt. Schau kurz drüber.").assertIsDisplayed()
+        rule.onNodeWithText("Bulgarische Kniebeuge").performScrollTo().performClick()
+        shot("31-import-zeile")
+        tap("Andere Übung wählen")
+        rule.onNodeWithContentDescription("Suche").performTextInput("Ausfallschritte ohne")
+        rule.waitForIdle()
+        rule.onNodeWithText("Ausfallschritte ohne Gewicht").performClick()
+        tap("Plan speichern")
+        val plan = vm.data.standardPlan!!
+        assertEquals("4er Split Hammer", plan.name)
+        assertEquals("ausfallschritt_kg", plan.days[0].items[0].exerciseId)
+        assertEquals(3, vm.data.customExercises.size)
+        assertTrue(plan.days[2].items[5].superset)
+        shot("32-importierter-plan")
+
+        // Supersatz: Klappmesser und Beinheben wechseln sich ab, Pause erst nach dem zweiten.
+        rule.runOnUiThread {
+            vm.start(plan, plan.days[2], false, null)
+            vm.select(5)
+        }
+        shot("33-supersatz")
+        tap("Satz 1 fertig")
+        assertEquals(6, vm.running.session!!.current)
+        assertNull(vm.running.session!!.restEndsAt)
+        tap("Satz 1 fertig")
+        assertNotNull(vm.running.session!!.restEndsAt)
+        tap("Weiter")
+        assertEquals(5, vm.running.session!!.current)
+        repeat(4) { rule.runOnUiThread { vm.finishSet(SetState.FERTIG); vm.continueAfterRest() } }
+        assertTrue(vm.running.session!!.items[5].done && vm.running.session!!.items[6].done)
+        assertEquals(7, vm.running.session!!.current)
+    }
+
+    @Test
+    fun `Plan als Text importieren und Fehler zeigen`() {
+        rule.runOnUiThread { vm.open(Screen.Plans) }
+        shot("34-plaene")
+        tap("Plan importieren")
+        rule.onNodeWithContentDescription("Link oder Plan als Text").performTextInput("Hallo")
+        tap("Plan lesen")
+        rule.waitUntil(5_000) { vm.importError != null }
+        shot("35-import-eingabe")
+        rule.onNodeWithContentDescription("Link oder Plan als Text").performTextInput("\nZottman Superdings 3 x 8-12\nBankdrücken 4x6")
+        tap("Plan lesen")
+        rule.waitUntil(5_000) { vm.importDraft != null }
+        rule.onNodeWithText("Bei einer Übung bin ich unsicher. Tipp sie an und wähl die richtige.").assertIsDisplayed()
+        tap("Nur speichern")
+        tap("Plan speichern")
+        assertEquals("Hallo", vm.data.plans.last().days[0].name)
+        assertFalse(vm.data.standardPlan!!.id == vm.data.plans.last().id)
+    }
+
+    @Test
+    fun `Empfehlungen uebernehmen und im Training vorausgefuellt sehen`() {
+        load()
+        rule.runOnUiThread { vm.tab(Screen.Statistics) }
+        rule.onNodeWithText("In den Plan übernehmen").performScrollTo()
+        shot("36-empfehlungen")
+        tap("In den Plan übernehmen")
+        val used = vm.data.standardPlan!!.days.flatMap { it.items }.filter { it.useTip }
+        assertTrue(used.isNotEmpty())
+        shot("37-uebernommen")
+        val plan = vm.data.standardPlan!!
+        val day = plan.days.first { d -> d.items.any { it.useTip } }
+        val index = day.items.indexOfFirst { it.useTip }
+        rule.runOnUiThread { vm.start(plan, day, false, null); vm.select(index) }
+        assertEquals(AppViewModel.ADOPTED, vm.running.session!!.items[index].sets[0].source)
+        shot("38-empfehlung-im-training")
+        rule.runOnUiThread { vm.finishSet(SetState.FERTIG); vm.finishSession() }
+        assertFalse(vm.data.standardPlan!!.days.first { it.id == day.id }.items[index].useTip)
+    }
+
+    @Test
+    fun `Uhr verbinden zeigt Verbrauch, Schritte und Quellen`() {
+        load()
+        rule.runOnUiThread { vm.tab(Screen.Body) }
+        shot("39-koerper-ohne-uhr")
+        FakeHealth.state = HealthState.VERBUNDEN
+        rule.runOnUiThread { vm.syncHealth(force = true) }
+        rule.waitUntil(5_000) { vm.data.days.isNotEmpty() }
+        shot("40-koerper-mit-uhr")
+        rule.onNodeWithText("Mit Health Connect verbunden").assertIsDisplayed()
+        val run = vm.data.sessions.first { it.id == "hc-lauf" }
+        rule.runOnUiThread { vm.open(Screen.SessionInfo(run.id)) }
+        shot("41-lauf-von-der-uhr")
+        rule.runOnUiThread { vm.back(); vm.deleteSession(run.id); vm.syncHealth(force = true) }
+        rule.waitForIdle()
+        assertTrue(vm.data.sessions.none { it.id == run.id })
+    }
+}
+
+private object FakeHealth : HealthGateway {
+    var state = HealthState.KEIN_ZUGRIFF
+
+    override suspend fun state() = state
+
+    override suspend fun read(days: Long): HealthSnapshot {
+        val now = System.currentTimeMillis()
+        val today = LocalDate.now().toEpochDay()
+        val hour = 3_600_000L
+        return HealthSnapshot(
+            from = now - days * 24 * hour,
+            to = now,
+            days = (0 until days).map { DayStat(today - it, (6000 + it * 397 % 7000).toInt(), (2300 + it * 173 % 900).toInt()) },
+            weights = listOf(BodyValue("gewicht", now - hour, 82.4, Source.WAAGE)),
+            fats = listOf(BodyValue("fett", now - hour, 17.8, Source.WAAGE)),
+            workouts = listOf(WatchWorkout("lauf", now - 5 * hour, now - 5 * hour + 1_980_000, true, Source.UHR, 6.0, 512, 148, 171)),
+        )
     }
 }

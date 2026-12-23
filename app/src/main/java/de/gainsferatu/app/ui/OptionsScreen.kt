@@ -28,7 +28,14 @@ fun OptionsScreen(vm: AppViewModel, onExport: () -> Unit, onSaveFile: () -> Unit
                 )
                 BigButton("Alles exportieren", onClick = onExport)
                 SmallButton("Als Datei auf dem Handy speichern", Modifier.fillMaxWidth(), onClick = onSaveFile)
-                SmallButton("Importieren", Modifier.fillMaxWidth(), Icons.IMPORT, onClick = onImport)
+                SmallButton("Sicherung importieren", Modifier.fillMaxWidth(), Icons.IMPORT, onClick = onImport)
+            }
+        }
+        Card {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Heading("Trainingsplan importieren")
+                T("Aus Alpha Progression, einer CSV-Datei oder als Text. Deine anderen Pläne und dein Verlauf bleiben.", size = 15.sp, color = C.Leise)
+                SmallButton("Plan importieren", Modifier.fillMaxWidth(), Icons.IMPORT) { vm.openImport() }
             }
         }
         Heading("Steigerung")
@@ -46,7 +53,7 @@ fun OptionsScreen(vm: AppViewModel, onExport: () -> Unit, onSaveFile: () -> Unit
         SmallButton("Klingelton anhören", Modifier.fillMaxWidth(), Icons.PLAY) { RestAlarm.playBell(context) }
         Heading("E-Mail-Knopf am Rand")
         Segmented(listOf("An", "Aus"), if (s.mailButton) 0 else 1) { i -> vm.settings { it.copy(mailButton = i == 0) } }
-        T("Gainsferatu ${BuildConfig.VERSION_NAME}. Alle Daten bleiben auf deinem Gerät, bis du sie selbst teilst.", size = 14.sp, color = C.Leise)
+        T("Gainsferatu ${BuildConfig.VERSION_NAME}. Deine Daten bleiben auf deinem Gerät, bis du sie selbst teilst. Ins Internet geht die App nur, wenn du einen Plan per Link importierst.", size = 14.sp, color = C.Leise)
     }
 }
 
@@ -57,8 +64,8 @@ fun ImportSheet(vm: AppViewModel, backup: Backup) {
     Heading("Diese Sicherung übernehmen?")
     T(
         (if (backup.exportedAt > 0) "Vom ${longDate(de.gainsferatu.app.domain.Rules.date(backup.exportedAt))}: " else "") +
-            "${d.plans.size} Pläne, ${d.sessions.count { !it.skipped }} Einheiten, davon ${d.sessions.count { it.kind == SessionKind.KRAFT && !it.skipped }} Krafttraining, " +
-            "${d.customExercises.size} eigene Übungen und ${d.measurements.size} Messungen.",
+            "${count(d.plans.size, "Plan", "Pläne")}, ${count(d.sessions.count { !it.skipped }, "Einheit", "Einheiten")}, davon ${d.sessions.count { it.kind == SessionKind.KRAFT && !it.skipped }} mit Gewichten, " +
+            "${count(d.customExercises.size, "eigene Übung", "eigene Übungen")} und ${count(d.measurements.size, "Messung", "Messungen")}.",
     )
     T("Alles, was jetzt auf diesem Handy in der App steht, wird ersetzt.", color = C.Leise)
     BigButton("Ersetzen und übernehmen") {

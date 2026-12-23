@@ -13,8 +13,8 @@ android {
         applicationId = "de.gainsferatu.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
     }
 
     signingConfigs {
@@ -76,6 +76,7 @@ dependencies {
     implementation(libs.compose.ui)
     implementation(libs.compose.material3)
     implementation(libs.kotlinx.serialization.json)
+    implementation(libs.health.connect)
 
     testImplementation(platform(libs.compose.bom))
     testImplementation(libs.junit)

@@ -28,6 +28,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import de.gainsferatu.app.AppViewModel
 import de.gainsferatu.app.data.Measurement
+import de.gainsferatu.app.data.Source
+import de.gainsferatu.app.domain.Rules
+import de.gainsferatu.app.health.HealthState
+import java.time.LocalDate
+import java.time.ZoneId
 
 private class Metric(val label: String, val unit: String, val value: (Measurement) -> Double?)
 
@@ -38,7 +43,7 @@ private val metrics = listOf(
 )
 
 @Composable
-fun BodyScreen(vm: AppViewModel) {
+fun BodyScreen(vm: AppViewModel, onConnect: () -> Unit) {
     val all = remember(vm.data.measurements) { vm.data.measurements.sortedByDescending { it.at } }
     var selected by rememberSaveable { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp), Arrangement.spacedBy(14.dp)) {
@@ -46,10 +51,14 @@ fun BodyScreen(vm: AppViewModel) {
             Title("Körper", Modifier.weight(1f))
             SmallButton("Messung", icon = Icons.PLUS, color = C.Rot, textColor = Color.White) { vm.sheet = { MeasureSheet(vm, null) } }
         }
+        Today(vm)
+        Connection(vm, onConnect)
         if (all.isEmpty()) {
             Tip("Trag dein Gewicht ein. Dann schätze ich auch, was dein Training verbrennt.")
+            Spacer(Modifier.height(8.dp))
             return@Column
         }
+        Heading("Gewicht und Zusammensetzung")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             metrics.forEachIndexed { i, m ->
                 val values = all.mapNotNull(m.value)
@@ -58,6 +67,8 @@ fun BodyScreen(vm: AppViewModel) {
                     Num(values.firstOrNull()?.let { "${oneDigit(it)} ${m.unit}" } ?: "–", size = 24.sp, weight = FontWeight.SemiBold)
                     val change = if (values.size > 1) values[0] - values[1] else null
                     T(change?.let { (if (it >= 0.05) "+" else if (it <= -0.05) "−" else "±") + oneDigit(kotlin.math.abs(it)) } ?: " ", size = 14.sp, color = C.Leise)
+                    val source = all.firstOrNull { m.value(it) != null }?.source
+                    T(source?.label ?: " ", size = 13.sp, color = C.Leise, maxLines = 1)
                 }
             }
         }
@@ -71,7 +82,10 @@ fun BodyScreen(vm: AppViewModel) {
                     Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(onClickLabel = "Messung ändern") { vm.sheet = { MeasureSheet(vm, m) } },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    T(dayText(m.at), Modifier.weight(1f), 15.sp)
+                    Column(Modifier.weight(1f)) {
+                        T(dayText(m.at), size = 15.sp)
+                        T(m.source.label, size = 13.sp, color = C.Leise)
+                    }
                     Num(
                         listOfNotNull(
                             m.kg?.let { "${oneDigit(it)} kg" },
@@ -85,6 +99,55 @@ fun BodyScreen(vm: AppViewModel) {
             }
         }
         Spacer(Modifier.height(8.dp))
+    }
+}
+
+/** Schritte und Verbrauch von heute, darunter der Verlauf der letzten Wochen. */
+@Composable
+private fun Today(vm: AppViewModel) {
+    val data = vm.data
+    val today = LocalDate.now()
+    val training = data.sessions.filter { !it.skipped && Rules.date(it.startedAt) == today }.mapNotNull { it.kcal }.sum()
+    val stat = data.days.firstOrNull { it.day == today.toEpochDay() }
+    if (stat == null && training == 0 && data.days.isEmpty()) return
+    var steps by rememberSaveable { mutableStateOf(false) }
+    Heading("Heute verbraucht")
+    Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+        stat?.kcal?.let { Stat(thousands(it), "kcal gesamt") }
+        Stat(thousands(training), "kcal im Training")
+        stat?.steps?.let { Stat(thousands(it), "Schritte") }
+    }
+    val points = data.days.takeLast(30).mapNotNull { d ->
+        val at = LocalDate.ofEpochDay(d.day).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        (if (steps) d.steps else d.kcal)?.let { Point(at, it.toDouble()) }
+    }
+    if (data.days.size > 1) {
+        Segmented(listOf("Verbrauch", "Schritte"), if (steps) 1 else 0) { steps = it == 1 }
+        if (points.size > 1) LineChart(points, if (steps) "" else "kcal") else T("Dazu liegen noch keine Werte vor.", size = 15.sp, color = C.Leise)
+    }
+    T("Kalorien sind Schätzungen. Der Gesamtwert kommt aus Health Connect und enthält Grundumsatz, Alltag und Training.", size = 14.sp, color = C.Leise)
+}
+
+/** Verbindung zu Health Connect: einrichten oder neu abgleichen. */
+@Composable
+private fun Connection(vm: AppViewModel, onConnect: () -> Unit) = Card {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        when (vm.health) {
+            HealthState.VERBUNDEN -> {
+                T("Mit Health Connect verbunden", weight = FontWeight.SemiBold)
+                T("Kommt nichts an? Öffne auf dem Handy Samsung Health, dort Einstellungen und Health Connect, und erlaube das Teilen.", size = 14.sp, color = C.Leise)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SmallButton(if (vm.syncing) "Läuft …" else "Abgleichen", Modifier.weight(1f)) { vm.syncHealth(force = true) }
+                    SmallButton("Zugriff", Modifier.weight(1f), onClick = onConnect)
+                }
+            }
+            HealthState.FEHLT -> T("Health Connect gibt es auf diesem Gerät nicht. Trag deine Werte von Hand ein.", size = 15.sp, color = C.Leise)
+            else -> {
+                T("Uhr verbinden", weight = FontWeight.SemiBold)
+                T("Schritte, Verbrauch, Läufe, Puls, Gewicht und Körperfett kommen dann von selbst, über Samsung Health und Health Connect.", size = 15.sp, color = C.Leise)
+                SmallButton(if (vm.health == HealthState.UPDATE) "Health Connect aktualisieren" else "Mit Health Connect verbinden", Modifier.fillMaxWidth(), color = C.Text, textColor = C.Nacht, onClick = onConnect)
+            }
+        }
     }
 }
 
@@ -102,7 +165,7 @@ private fun MeasureSheet(vm: AppViewModel, old: Measurement?) {
     Field("Körperfett in %, wenn bekannt", fat, keyboard = KeyboardType.Decimal) { fat = it }
     BigButton("Messung speichern", enabled = valid) {
         val base = old ?: Measurement(at = System.currentTimeMillis())
-        vm.saveMeasurement(base.copy(kg = values[0].second, muscleKg = values[1].second, fatPct = values[2].second))
+        vm.saveMeasurement(base.copy(kg = values[0].second, muscleKg = values[1].second, fatPct = values[2].second, source = Source.MANUELL))
         vm.sheet = null
     }
     if (old != null) {

@@ -39,6 +39,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import de.gainsferatu.app.AppViewModel
+import de.gainsferatu.app.data.repRange
 import de.gainsferatu.app.data.ActiveItem
 import de.gainsferatu.app.data.ActiveSession
 import de.gainsferatu.app.data.ActiveSet
@@ -166,10 +167,14 @@ private fun ExerciseHead(vm: AppViewModel, s: ActiveSession, item: ActiveItem, e
         T(exercise.name, size = 21.sp, weight = FontWeight.SemiBold, maxLines = 2)
         val goal = item.maxGoal
         T(
-            if (goal != null) "Max-Versuch auf $goal Wdh." else "${item.sets.size} Sätze, ${item.repMin}–${item.repMax} ${if (exercise.timed) "Sekunden" else "Wiederholungen"}",
+            if (goal != null) "Max-Versuch auf $goal Wdh." else "${item.sets.size} Sätze, ${repRange(item.repMin, item.repMax)} ${if (exercise.timed) "Sekunden" else "Wiederholungen"}",
             size = 14.sp,
             color = if (goal != null) C.Bernstein else C.Leise,
         )
+        val partners = s.supersetOf(s.current).filter { it != s.current }
+        if (partners.isNotEmpty()) {
+            T("Supersatz mit ${partners.joinToString { vm.data.exercise(s.items[it].exerciseId).name }}", size = 14.sp, color = C.Lachs, maxLines = 2)
+        }
     }
     when {
         item.maxGoal != null && item.untouched ->

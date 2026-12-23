@@ -39,6 +39,7 @@ enum class Equipment(val label: String) {
     GERAET("Gerät"),
     KABEL("Kabel"),
     KOERPERGEWICHT("Körpergewicht"),
+    BAND("Widerstandsband"),
 }
 
 @Serializable
@@ -62,6 +63,9 @@ data class Exercise(
 ) {
     val lowerBody: Boolean get() = primary.firstOrNull()?.group == MuscleGroup.BEINE
     val bodyweight: Boolean get() = equipment == Equipment.KOERPERGEWICHT
+
+    /** Bänder haben meist keine Kiloangabe, dann zählen nur die Wiederholungen. */
+    val weightOptional: Boolean get() = bodyweight || equipment == Equipment.BAND
     val repUnit: String get() = if (timed) "Sek." else "Wdh."
 }
 
@@ -73,7 +77,16 @@ data class PlanItem(
     val repMin: Int = 8,
     val repMax: Int = 12,
     val restSec: Int = 120,
-)
+    /** Die Empfehlung für diese Woche ist übernommen: Beim nächsten Mal ist gleich der Vorschlag vorausgefüllt. */
+    val useTip: Boolean = false,
+    /** Supersatz: Die Sätze wechseln sich mit der nächsten Übung ab, Pause ist erst nach der letzten. */
+    val superset: Boolean = false,
+) {
+    val reps: String get() = repRange(repMin, repMax)
+}
+
+/** "8–10" oder bei fester Vorgabe nur "8". */
+fun repRange(min: Int, max: Int): String = if (min == max) "$min" else "$min–$max"
 
 @Serializable
 data class PlanDay(
@@ -94,6 +107,14 @@ data class Plan(
     /** Bis zu diesem Epoch-Tag erscheint kein vorgezogener Deload-Vorschlag. */
     val deloadSnoozedUntil: Long = 0,
 )
+
+/** Woher ein Wert stammt. */
+enum class Source(val label: String) {
+    MANUELL("Manuell"),
+    UHR("Uhr"),
+    WAAGE("Waage"),
+    HEALTH("Health Connect"),
+}
 
 enum class SetKind { ARBEIT, AUFWAERMEN, VERSUCH }
 
@@ -138,6 +159,10 @@ data class Session(
     val kcal: Int? = null,
     val distanceKm: Double? = null,
     val rounds: Int? = null,
+    /** Bei UHR sind die Kalorien gemessen statt geschätzt. */
+    val source: Source = Source.MANUELL,
+    val avgPulse: Int? = null,
+    val maxPulse: Int? = null,
 ) {
     val volume: Double
         get() = exercises.sumOf { e -> e.sets.filter { !it.failed }.sumOf { it.kg * it.reps } }
@@ -150,7 +175,12 @@ data class Measurement(
     val kg: Double? = null,
     val muscleKg: Double? = null,
     val fatPct: Double? = null,
+    val source: Source = Source.MANUELL,
 )
+
+/** Schritte und Gesamtverbrauch eines Tages aus Health Connect. */
+@Serializable
+data class DayStat(val day: Long, val steps: Int? = null, val kcal: Int? = null)
 
 @Serializable
 data class Settings(
@@ -178,6 +208,9 @@ data class AppData(
     val sessions: List<Session> = emptyList(),
     val measurements: List<Measurement> = emptyList(),
     val settings: Settings = Settings(),
+    val days: List<DayStat> = emptyList(),
+    /** Gelöschte Einträge aus Health Connect. Sie kommen beim nächsten Abgleich nicht wieder. */
+    val ignoredImports: Set<String> = emptySet(),
 ) {
     val standardPlan: Plan? get() = plans.firstOrNull { it.id == standardPlanId } ?: plans.firstOrNull()
     val bodyKg: Double? get() = measurements.filter { it.kg != null }.maxByOrNull { it.at }?.kg
@@ -218,6 +251,7 @@ data class ActiveItem(
     val maxGoal: Int? = null,
     /** Normale Sätze, falls der Max-Versuch vor dem ersten Satz zurückgenommen wird. */
     val normalSets: List<ActiveSet>? = null,
+    val superset: Boolean = false,
 ) {
     val openIndex: Int get() = sets.indexOfFirst { it.state == SetState.OFFEN }
     val done: Boolean get() = openIndex < 0
@@ -241,6 +275,26 @@ data class ActiveSession(
     val restEndsAt: Long? = null,
 ) {
     fun elapsedMs(now: Long): Long = ((pausedAt ?: now) - startedAt - pausedTotal).coerceAtLeast(0)
+
+    /** Alle Übungen des Supersatzes, zu dem die Übung gehört. Ohne Supersatz nur sie selbst. */
+    fun supersetOf(index: Int): IntRange {
+        var first = index
+        while (first > 0 && linked(first - 1)) first--
+        var last = index
+        while (last < items.lastIndex && linked(last)) last++
+        return first..last
+    }
+
+    /** Ein Max-Versuch braucht volle Pausen und löst den Supersatz deshalb auf. */
+    private fun linked(index: Int) = items[index].superset && items[index].maxGoal == null && items[index + 1].maxGoal == null
+
+    /** Die Übung im Supersatz, die als Nächstes dran ist: die mit den wenigsten erledigten Sätzen. */
+    fun nextInSuperset(): Int? {
+        if (current !in items.indices) return null
+        val group = supersetOf(current)
+        if (group.first == group.last) return null
+        return group.filter { !items[it].done }.minByOrNull { i -> items[i].sets.count { it.state != SetState.OFFEN } }
+    }
 }
 
 @Serializable
@@ -272,6 +326,6 @@ data class Backup(
 ) {
     companion object {
         const val APP = "gainsferatu"
-        const val VERSION = 1
+        const val VERSION = 2
     }
 }

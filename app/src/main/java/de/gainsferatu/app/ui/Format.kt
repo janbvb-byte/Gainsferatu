@@ -19,15 +19,15 @@ fun thousands(value: Number): String = DecimalFormat("#,##0", symbols).format(va
 
 fun parseNumber(text: String): Double? = text.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0 }
 
-/** Gewicht einer Übung. Ohne Zusatzgewicht heißt es bei Körpergewichtsübungen "ohne Gewicht". */
+/** Gewicht einer Übung. Ohne Gewicht heißt es bei Körpergewicht und Bändern "ohne Gewicht". */
 fun weightText(exercise: Exercise, kg: Double): String = when {
-    exercise.bodyweight && kg <= 0 -> "ohne Gewicht"
+    exercise.weightOptional && kg <= 0 -> "ohne Gewicht"
     exercise.bodyweight -> "+${kgText(kg)} kg"
     else -> "${kgText(kg)} kg"
 }
 
 fun setText(exercise: Exercise, kg: Double, reps: Int): String = when {
-    exercise.bodyweight && kg <= 0 -> "$reps ${exercise.repUnit}"
+    exercise.weightOptional && kg <= 0 -> "$reps ${exercise.repUnit}"
     exercise.timed -> "${weightText(exercise, kg)}, $reps Sek."
     else -> "${weightText(exercise, kg)} × $reps"
 }

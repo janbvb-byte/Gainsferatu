@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,7 +35,11 @@ import androidx.compose.ui.unit.sp
 import de.gainsferatu.app.AppViewModel
 import de.gainsferatu.app.data.Session
 import de.gainsferatu.app.data.SessionKind
+import de.gainsferatu.app.data.Plan
+import de.gainsferatu.app.data.Source
+import de.gainsferatu.app.domain.AdviceKind
 import de.gainsferatu.app.domain.Rules
+import de.gainsferatu.app.domain.WeekAdvice
 import java.time.LocalDate
 
 @Composable
@@ -54,6 +59,7 @@ fun StatisticsScreen(vm: AppViewModel) {
             return@Column
         }
         if (exerciseId != null) ExerciseTrend(vm, exerciseId, trained) { chosen = it }
+        data.standardPlan?.let { NextWeek(vm, it) }
         Week(vm)
         Heading("Alle Einheiten")
         val sessions = remember(data.sessions) { data.sessions.sortedByDescending { it.startedAt } }
@@ -121,6 +127,51 @@ private fun ExerciseTrend(vm: AppViewModel, id: String, trained: List<String>, o
     }
 }
 
+/** Empfehlungen für die nächste Woche. Angehakte Zeilen wandern mit einem Druck in den Plan. */
+@Composable
+private fun NextWeek(vm: AppViewModel, plan: Plan) {
+    val data = vm.data
+    val advice = remember(data, plan) { WeekAdvice.forNextWeek(data, plan, System.currentTimeMillis()) }
+    if (advice.isEmpty()) return
+    var dropped by remember(plan.id) { mutableStateOf(emptySet<String>()) }
+    val open = advice.filter { it.applicable && !it.applied }
+    val chosen = open.filter { it.title !in dropped }
+    Heading("Nächste Woche")
+    val deload = advice.firstOrNull { it.kind == AdviceKind.DELOAD }
+    Tip(if (deload != null) "${deload.title}. ${deload.reason}" else "Das steht an. Tipp weg, was du nicht willst.")
+    Column {
+        advice.filter { it.kind != AdviceKind.DELOAD || it.applicable }.forEach { a ->
+            val on = a in chosen
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 60.dp)
+                    .then(if (a in open) Modifier.clickable(onClickLabel = if (on) "Abwählen" else "Auswählen") { dropped = if (on) dropped + a.title else dropped - a.title } else Modifier)
+                    .padding(vertical = 6.dp),
+                Arrangement.spacedBy(10.dp),
+                Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(22.dp)) { if (on || a.applied) LineIcon(Icons.CHECK, 22.dp, if (a.applied) C.Leise else C.Lachs) }
+                Column(Modifier.weight(1f)) {
+                    T(a.title, weight = FontWeight.Medium, maxLines = 2)
+                    T(if (a.applied) "Übernommen. ${a.reason}" else a.reason, size = 14.sp, color = C.Leise)
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    T(a.kind.label, size = 13.sp, color = adviceColor(a.kind), weight = FontWeight.SemiBold)
+                    Num(a.change, size = 17.sp)
+                }
+            }
+            Divider()
+        }
+    }
+    if (chosen.isNotEmpty()) BigButton("In den Plan übernehmen") { vm.applyAdvice(plan, chosen) }
+}
+
+private fun adviceColor(kind: AdviceKind) = when (kind) {
+    AdviceKind.DELOAD -> C.Blau
+    AdviceKind.REDUZIEREN -> C.Bernstein
+    AdviceKind.STEIGERN -> C.Lachs
+    AdviceKind.HALTEN -> C.Leise
+}
+
 @Composable
 private fun Week(vm: AppViewModel) {
     val data = vm.data
@@ -179,7 +230,8 @@ private fun details(s: Session): String = listOfNotNull(
     if (s.skipped) "ausgelassen" else "${(s.durationSec + 30) / 60} min",
     if (s.deload) "Deload" else null,
     s.distanceKm?.let { "${kgText(it)} km" },
-    s.kcal?.let { "ca. $it kcal" },
+    s.kcal?.let { if (s.source == Source.MANUELL) "ca. $it kcal" else "$it kcal" },
+    if (s.source == Source.MANUELL) null else s.source.label,
 ).joinToString(", ")
 
 @Composable
@@ -205,8 +257,9 @@ private fun ColumnScope.SessionFacts(s: Session) {
             if (it > 0) Stat(clock((s.durationSec / it).toLong()), "min je km")
         }
         s.rounds?.let { Stat("$it", if (it == 1) "Runde" else "Runden") }
-        s.kcal?.let { Stat("$it", "kcal, geschätzt") }
+        s.kcal?.let { Stat("$it", if (s.source == Source.MANUELL) "kcal, geschätzt" else "kcal, ${s.source.label}") }
     }
+    if (s.avgPulse != null) T("Puls im Schnitt ${s.avgPulse}" + (s.maxPulse?.let { ", höchstens $it" } ?: ""), size = 15.sp, color = C.Leise)
 }
 
 @Composable

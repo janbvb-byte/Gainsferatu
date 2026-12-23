@@ -32,6 +32,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import de.gainsferatu.app.AppViewModel
+import de.gainsferatu.app.data.repRange
 import de.gainsferatu.app.data.ActiveItem
 import de.gainsferatu.app.data.Plan
 import de.gainsferatu.app.data.PlanDay
@@ -118,7 +119,7 @@ private fun NextWorkout(vm: AppViewModel, plan: Plan, day: PlanDay, modifier: Mo
                         ExerciseThumb(exercise)
                         T(exercise.name, Modifier.weight(1f), weight = FontWeight.Medium, maxLines = 2)
                         Column(horizontalAlignment = Alignment.End) {
-                            Num("${item.sets.size} × ${item.repMin}–${item.repMax}" + if (exercise.timed) " s" else "")
+                            Num("${item.sets.size} × ${repRange(item.repMin, item.repMax)}" + if (exercise.timed) " s" else "")
                             val known = first.source != AppViewModel.FIRST_TIME
                             val kg = first.tipKg ?: first.kg
                             Num(

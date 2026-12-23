@@ -1,6 +1,7 @@
 # Gainsferatu
 
-Android-App für Krafttraining in Zyklen mit Deload, Ausdauer und Körperdaten. Alle Daten liegen auf dem Gerät.
+Android-App für Krafttraining in Zyklen mit Deload, Ausdauer und Körperdaten. Alle Daten liegen auf dem Gerät. Ins Internet geht
+die App nur, um einen geteilten Plan von Alpha Progression zu laden.
 
 ## Bauen und testen
 
@@ -15,10 +16,16 @@ Braucht JDK 21 und das Android SDK (Plattform 36).
 installiert werden können. Vor einer Veröffentlichung im Play Store gehören ein eigener Schlüssel dazu und der
 E-Mail-Knopf samt Adresse (`Sharing.kt`) heraus. Außerdem ist dann `USE_EXACT_ALARM` für den Pausenwecker zu prüfen.
 
+Ob Alpha Progression seine Planseite geändert hat, prüft
+`ALPHA_LINK=<Link> ./gradlew testDebugUnitTest --tests '*AlphaProgressionTest'`.
+
 ## Aufbau
 
 - `data/`: Datenmodell, Übungskatalog, Speichern als JSON, Umzugsdatei
 - `domain/Rules.kt`: Rechenregeln für Vorschläge, Maximum, Deload, Kalorien
+- `domain/PlanImport.kt`, `AlphaProgression.kt`, `ExerciseMatcher.kt`: Pläne aus Text, CSV und Alpha Progression lesen
+- `domain/WeekAdvice.kt`: Empfehlungen für die nächste Woche
+- `health/`, `domain/HealthMerge.kt`: Daten der Uhr aus Health Connect lesen und zusammenführen
 - `ui/`: Bildschirme in Jetpack Compose
 - `RestAlarm.kt`: Pausenwecker über den AlarmManager
 - `AppViewModel.kt`: Zustand und Abläufe

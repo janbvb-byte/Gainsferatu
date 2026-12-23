@@ -20,6 +20,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import de.gainsferatu.app.AppViewModel
+import de.gainsferatu.app.data.repRange
 import de.gainsferatu.app.data.Plan
 import de.gainsferatu.app.data.PlanDay
 import de.gainsferatu.app.data.PlanItem
@@ -27,7 +28,7 @@ import de.gainsferatu.app.data.newId
 import de.gainsferatu.app.domain.Rules
 import java.time.LocalDate
 
-private fun count(n: Int, one: String, many: String) = "$n ${if (n == 1) one else many}"
+internal fun count(n: Int, one: String, many: String) = "$n ${if (n == 1) one else many}"
 
 @Composable
 fun PlansScreen(vm: AppViewModel) {
@@ -41,6 +42,7 @@ fun PlansScreen(vm: AppViewModel) {
                 vm.draft = Plan(name = "Neuer Plan", days = listOf(PlanDay(name = "Tag 1")))
                 vm.open(Screen.PlanEdit)
             }
+            SmallButton("Plan importieren", Modifier.fillMaxWidth(), Icons.IMPORT) { vm.openImport() }
         },
     ) {
         vm.data.plans.forEach { plan ->
@@ -67,6 +69,7 @@ fun PlansScreen(vm: AppViewModel) {
                 }
             }
         }
+        Tip("Du hast einen Plan in Alpha Progression? Teil ihn dort, wähl Gainsferatu, und ich lese ihn ein.")
         T("Antippen zum Ändern. Der Standardplan ist beim Öffnen gewählt.", size = 14.sp, color = C.Leise)
     }
 }
@@ -213,7 +216,8 @@ fun DayEditScreen(vm: AppViewModel, dayId: String) {
                     Column(Modifier.weight(1f)) {
                         T(exercise.name, weight = FontWeight.Medium)
                         T(
-                            "${item.sets} × ${item.repMin}–${item.repMax} ${exercise.repUnit}, ${clock(item.restSec.toLong())} Pause",
+                            "${item.sets} × ${repRange(item.repMin, item.repMax)} ${exercise.repUnit}, ${clock(item.restSec.toLong())} Pause" +
+                                if (item.superset && i < day.items.lastIndex) ", Supersatz" else "",
                             size = 14.sp, color = C.Leise,
                         )
                     }
@@ -234,6 +238,12 @@ fun DayEditScreen(vm: AppViewModel, dayId: String) {
                             { change(item.copy(repMax = item.repMax + step)) },
                         )
                         CountRow("Pause", clock(item.restSec.toLong()), { change(item.copy(restSec = (item.restSec - 15).coerceAtLeast(0))) }, { change(item.copy(restSec = (item.restSec + 15).coerceAtMost(900))) })
+                        if (i < day.items.lastIndex) {
+                            SmallButton(
+                                if (item.superset) "Supersatz auflösen" else "Supersatz mit nächster Übung",
+                                Modifier.fillMaxWidth(),
+                            ) { change(item.copy(superset = !item.superset)) }
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             IconButton(Icons.UP, "Nach oben", color = C.Knopf) { change(day.copy(items = day.items.moved(i, -1))) }
                             IconButton(Icons.DOWN, "Nach unten", color = C.Knopf) { change(day.copy(items = day.items.moved(i, 1))) }

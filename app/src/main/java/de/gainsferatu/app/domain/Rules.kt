@@ -117,6 +117,14 @@ object Rules {
         }
     }
 
+    /** Pause, wenn ein Plan keine nennt: schwere Grundübungen brauchen länger. */
+    fun defaultRest(exercise: Exercise, repMin: Int): Int = when {
+        exercise.timed -> 60
+        exercise.main && repMin <= 8 -> 150
+        exercise.main -> 120
+        else -> 90
+    }
+
     // ---- Deload ----
 
     fun deloadSets(sets: Int, settings: Settings): Int =

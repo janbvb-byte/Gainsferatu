@@ -43,6 +43,7 @@ private val gear = listOf(
     "Geräte" to setOf(Equipment.GERAET),
     "Kabel" to setOf(Equipment.KABEL),
     "Körpergewicht" to setOf(Equipment.KOERPERGEWICHT),
+    "Bänder" to setOf(Equipment.BAND),
 )
 
 @Composable
@@ -60,6 +61,7 @@ fun LibraryScreen(vm: AppViewModel, screen: Screen.Library) {
         LibraryMode.EINHEIT -> "Antippen fügt die Übung zum Training hinzu."
         LibraryMode.TRAININGSTAG -> "Antippen fügt die Übung zum Trainingstag hinzu."
         LibraryMode.HIIT -> "Antippen fügt die Übung zu den Intervallen hinzu."
+        LibraryMode.ZUORDNEN -> "Antippen ordnet die Übung dem importierten Plan zu."
         LibraryMode.STOEBERN -> null
     }
 
@@ -72,6 +74,10 @@ fun LibraryScreen(vm: AppViewModel, screen: Screen.Library) {
             }
             LibraryMode.TRAININGSTAG -> {
                 addToDay(vm, screen.dayId.orEmpty(), e.id)
+                vm.back()
+            }
+            LibraryMode.ZUORDNEN -> {
+                vm.assignImport(e)
                 vm.back()
             }
             LibraryMode.HIIT -> {

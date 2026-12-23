@@ -1,6 +1,8 @@
 package de.gainsferatu.app
 
 import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -52,8 +54,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.net.toUri
+import androidx.health.connect.client.PermissionController
 import de.gainsferatu.app.data.BackupCodec
 import de.gainsferatu.app.data.BackupException
+import de.gainsferatu.app.health.HealthConnect
+import de.gainsferatu.app.health.HealthState
 import de.gainsferatu.app.ui.*
 import kotlinx.coroutines.delay
 import java.io.IOException
@@ -67,11 +73,25 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(SystemBarStyle.dark(0), SystemBarStyle.dark(0))
         super.onCreate(savedInstanceState)
         setContent { GainsferatuTheme { App(vm, this) } }
+        if (savedInstanceState == null) openShared(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        openShared(intent)
+    }
+
+    /** Ein aus einer anderen App geteilter Plan öffnet gleich den Import. */
+    private fun openShared(intent: Intent) {
+        if (intent.action != Intent.ACTION_SEND) return
+        val text = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return
+        vm.openImport(text)
     }
 
     override fun onStart() {
         super.onStart()
         RestAlarm.appVisible = true
+        vm.syncHealth()
     }
 
     override fun onStop() {
@@ -89,6 +109,13 @@ fun App(vm: AppViewModel, activity: ComponentActivity) {
     }
     val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) openBackup(vm, activity, uri)
+    }
+    val askHealth = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) {
+        vm.syncHealth(force = true)
+    }
+    val pickPlan = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val text = uri?.let { read(activity, it) }
+        if (text != null) vm.readPlan(text) else if (uri != null) vm.importError = "Die Datei lässt sich nicht lesen."
     }
     val fileName = "gainsferatu-${LocalDate.now()}.json"
     val screen = vm.screen
@@ -110,7 +137,10 @@ fun App(vm: AppViewModel, activity: ComponentActivity) {
                             }
                         }
                         Screen.Statistics -> StatisticsScreen(vm)
-                        Screen.Body -> BodyScreen(vm)
+                        Screen.Body -> BodyScreen(vm) {
+                            if (vm.health == HealthState.UPDATE) openHealthConnectStore(activity) else askHealth.launch(HealthConnect.PERMISSIONS)
+                        }
+                        is Screen.PlanImport -> PlanImportScreen(vm, screen.text) { pickPlan.launch(arrayOf("*/*")) }
                         Screen.Plans -> PlansScreen(vm)
                         Screen.PlanEdit -> PlanEditScreen(vm)
                         is Screen.DayEdit -> DayEditScreen(vm, screen.dayId)
@@ -151,6 +181,25 @@ private fun write(activity: ComponentActivity, uri: Uri, text: String): Boolean 
     stream?.use { it.write(text.encodeToByteArray()) } != null
 } catch (_: IOException) {
     false
+}
+
+/** Liest eine Textdatei. Excel speichert CSV auf Deutsch oft nicht als UTF-8, sondern als Windows-1252. */
+private fun read(activity: ComponentActivity, uri: Uri): String? = try {
+    activity.contentResolver.openInputStream(uri)?.use { it.readBytes() }?.let { bytes ->
+        val text = bytes.decodeToString()
+        if ('\uFFFD' in text) String(bytes, charset("windows-1252")) else text
+    }
+} catch (_: IOException) {
+    null
+}
+
+private fun openHealthConnectStore(activity: ComponentActivity) {
+    val page = "market://details?id=com.google.android.apps.healthdata".toUri()
+    try {
+        activity.startActivity(Intent(Intent.ACTION_VIEW, page))
+    } catch (_: ActivityNotFoundException) {
+        // Ohne Play Store gibt es hier nichts zu öffnen.
+    }
 }
 
 private fun openBackup(vm: AppViewModel, activity: ComponentActivity, uri: Uri) {
