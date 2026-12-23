@@ -1,0 +1,25 @@
+package de.gainsferatu.app.ui
+
+import de.gainsferatu.app.Record
+import de.gainsferatu.app.data.PlanDay
+
+enum class LibraryMode { STOEBERN, EINHEIT, TRAININGSTAG, HIIT }
+
+/** Alle Bildschirme. Der Titel steht auch in der Problem-E-Mail. */
+sealed class Screen(val title: String) {
+    data object Training : Screen("Training")
+    data object Statistics : Screen("Statistik")
+    data object Body : Screen("Körper")
+    data object Plans : Screen("Pläne")
+    data object PlanEdit : Screen("Plan bearbeiten")
+    data class DayEdit(val dayId: String) : Screen("Trainingstag bearbeiten")
+    data class Library(val mode: LibraryMode, val dayId: String? = null) : Screen("Übungen")
+    data class ExerciseInfo(val id: String, val history: Boolean = false) : Screen("Übung")
+    data class ExerciseEdit(val id: String? = null) : Screen("Eigene Übung")
+    data object Workout : Screen("Training läuft")
+    data class MaxAttempt(val item: Int) : Screen("Max-Versuch")
+    data class Summary(val sessionId: String, val records: List<Record>, val changedDay: PlanDay?) : Screen("Abschluss")
+    data class SessionInfo(val sessionId: String) : Screen("Einheit")
+    data object Cardio : Screen("Ausdauer")
+    data object Options : Screen("Einstellungen")
+}

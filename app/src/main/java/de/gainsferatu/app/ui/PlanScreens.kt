@@ -1,0 +1,259 @@
+package de.gainsferatu.app.ui
+
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import de.gainsferatu.app.AppViewModel
+import de.gainsferatu.app.data.Plan
+import de.gainsferatu.app.data.PlanDay
+import de.gainsferatu.app.data.PlanItem
+import de.gainsferatu.app.data.newId
+import de.gainsferatu.app.domain.Rules
+import java.time.LocalDate
+
+private fun count(n: Int, one: String, many: String) = "$n ${if (n == 1) one else many}"
+
+@Composable
+fun PlansScreen(vm: AppViewModel) {
+    val standard = vm.data.standardPlan
+    Page(
+        "Pläne",
+        onBack = { vm.back() },
+        gap = 10.dp,
+        bottom = {
+            BigButton("Plan erstellen") {
+                vm.draft = Plan(name = "Neuer Plan", days = listOf(PlanDay(name = "Tag 1")))
+                vm.open(Screen.PlanEdit)
+            }
+        },
+    ) {
+        vm.data.plans.forEach { plan ->
+            val isStandard = plan.id == standard?.id
+            Card(
+                if (isStandard) Modifier.border(1.5.dp, C.Rot, RoundedCornerShape(14.dp)) else Modifier,
+                onClick = {
+                    vm.draft = plan
+                    vm.open(Screen.PlanEdit)
+                },
+            ) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 60.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        T(plan.name, size = 18.sp, weight = FontWeight.SemiBold)
+                        val week = Rules.weekIndex(plan, LocalDate.now())
+                        val weeks = if (isStandard && plan.cycleStart != null) "Woche ${week + 1} von ${plan.loadWeeks + 1}" else "${plan.loadWeeks + 1} Wochen"
+                        T("${count(plan.days.size, "Tag", "Tage")}, $weeks", size = 14.sp, color = C.Leise)
+                    }
+                    if (isStandard) {
+                        T("Standard", size = 14.sp, color = C.Lachs, weight = FontWeight.SemiBold)
+                    } else {
+                        SmallButton("Als Standard", height = 44.dp, padding = 12.dp, size = 14.sp) { vm.makeStandard(plan.id) }
+                    }
+                }
+            }
+        }
+        T("Antippen zum Ändern. Der Standardplan ist beim Öffnen gewählt.", size = 14.sp, color = C.Leise)
+    }
+}
+
+/** Zurück aus dem Editor. Bei ungespeicherten Änderungen wird nachgefragt. */
+fun leavePlanEditor(vm: AppViewModel) {
+    val draft = vm.draft
+    val saved = vm.data.plans.firstOrNull { it.id == draft?.id }
+    if (draft == null || draft == saved) {
+        vm.back()
+        return
+    }
+    vm.sheet = {
+        Heading("Änderungen speichern?")
+        BigButton("Speichern") {
+            vm.savePlan(draft)
+            vm.sheet = null
+            vm.back()
+        }
+        SmallButton("Verwerfen", Modifier.fillMaxWidth()) {
+            vm.sheet = null
+            vm.back()
+        }
+    }
+}
+
+@Composable
+fun PlanEditScreen(vm: AppViewModel) {
+    val plan = vm.draft ?: return
+    val exists = vm.data.plans.any { it.id == plan.id }
+    Page(
+        "Plan bearbeiten",
+        onBack = { leavePlanEditor(vm) },
+        action = if (exists) {
+            {
+                IconButton(Icons.TRASH, "Plan löschen") {
+                    vm.deletePlan(plan.id)
+                    vm.back()
+                }
+            }
+        } else {
+            null
+        },
+        bottom = {
+            BigButton("Plan speichern") {
+                vm.savePlan(plan)
+                vm.back()
+            }
+        },
+    ) {
+        Field("Name", plan.name) { vm.draft = plan.copy(name = it) }
+        Card {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Heading("Zyklus")
+                Moons(plan.loadWeeks, null)
+                CountRow(
+                    "Belastungswochen", "${plan.loadWeeks}",
+                    onMinus = { vm.draft = plan.copy(loadWeeks = (plan.loadWeeks - 1).coerceAtLeast(1)) },
+                    onPlus = { vm.draft = plan.copy(loadWeeks = (plan.loadWeeks + 1).coerceAtMost(12)) },
+                )
+                val s = vm.data.settings
+                T("Danach 1 Deload-Woche: ${s.deloadSetsPct} % weniger Sätze, ${s.deloadKgPct} % weniger Gewicht.", size = 15.sp, color = C.Blau)
+            }
+        }
+        Column {
+            Heading("Trainingstage", Modifier.padding(bottom = 4.dp))
+            plan.days.forEach { day ->
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 60.dp).clickable { vm.open(Screen.DayEdit(day.id)) },
+                    Arrangement.spacedBy(12.dp),
+                    Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        T(day.name, size = 17.sp, weight = FontWeight.SemiBold)
+                        T(
+                            "${count(day.items.size, "Übung", "Übungen")}, ${count(day.items.sumOf { it.sets }, "Satz", "Sätze")}",
+                            size = 14.sp, color = C.Leise,
+                        )
+                    }
+                    LineIcon(Icons.NEXT, 20.dp, C.Leise)
+                }
+                Divider()
+            }
+            SmallButton("Tag hinzufügen", Modifier.fillMaxWidth().padding(top = 12.dp), Icons.PLUS) {
+                val day = PlanDay(name = "Tag ${plan.days.size + 1}")
+                vm.draft = plan.copy(days = plan.days + day)
+                vm.open(Screen.DayEdit(day.id))
+            }
+        }
+    }
+}
+
+private fun <T> List<T>.moved(from: Int, by: Int): List<T> {
+    val to = from + by
+    if (to !in indices) return this
+    return toMutableList().apply { add(to, removeAt(from)) }
+}
+
+@Composable
+fun DayEditScreen(vm: AppViewModel, dayId: String) {
+    val plan = vm.draft ?: return
+    val index = plan.days.indexOfFirst { it.id == dayId }
+    val day = plan.days.getOrNull(index) ?: return
+    var expanded by remember { mutableStateOf<String?>(null) }
+    fun change(new: PlanDay) {
+        vm.draft = plan.copy(days = plan.days.map { if (it.id == dayId) new else it })
+    }
+
+    fun change(item: PlanItem) = change(day.copy(items = day.items.map { if (it.id == item.id) item else it }))
+
+    Page(
+        "Trainingstag",
+        onBack = { vm.back() },
+        gap = 10.dp,
+        action = {
+            IconButton(Icons.TRASH, "Trainingstag entfernen") {
+                vm.back()
+                vm.draft = plan.copy(days = plan.days.filter { it.id != dayId })
+            }
+        },
+        bottom = { BigButton("Übung hinzufügen") { vm.open(Screen.Library(LibraryMode.TRAININGSTAG, dayId)) } },
+    ) {
+        Field("Name", day.name) { change(day.copy(name = it)) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (index > 0) {
+                SmallButton("Früher", Modifier.weight(1f), Icons.UP, height = 44.dp) { vm.draft = plan.copy(days = plan.days.moved(index, -1)) }
+            }
+            if (index < plan.days.lastIndex) {
+                SmallButton("Später", Modifier.weight(1f), Icons.DOWN, height = 44.dp) { vm.draft = plan.copy(days = plan.days.moved(index, 1)) }
+            }
+            SmallButton("Kopieren", Modifier.weight(1f), height = 44.dp) {
+                val copy = day.copy(id = newId(), name = "${day.name} Kopie", items = day.items.map { it.copy(id = newId()) })
+                vm.draft = plan.copy(days = plan.days.take(index + 1) + copy + plan.days.drop(index + 1))
+                vm.replace(Screen.DayEdit(copy.id))
+            }
+        }
+        if (day.items.isEmpty()) Tip("Noch leer. Füg unten deine erste Übung hinzu.")
+        day.items.forEachIndexed { i, item ->
+            val exercise = vm.data.exercise(item.exerciseId)
+            val open = expanded == item.id
+            Card(onClick = { expanded = if (open) null else item.id }) {
+                Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                    ExerciseThumb(exercise)
+                    Column(Modifier.weight(1f)) {
+                        T(exercise.name, weight = FontWeight.Medium)
+                        T(
+                            "${item.sets} × ${item.repMin}–${item.repMax} ${exercise.repUnit}, ${clock(item.restSec.toLong())} Pause",
+                            size = 14.sp, color = C.Leise,
+                        )
+                    }
+                    LineIcon(if (open) Icons.UP else Icons.DOWN, 20.dp, C.Leise)
+                }
+                if (open) {
+                    Column(Modifier.padding(top = 12.dp), Arrangement.spacedBy(8.dp)) {
+                        val step = if (exercise.timed) 5 else 1
+                        CountRow("Sätze", "${item.sets}", { change(item.copy(sets = (item.sets - 1).coerceAtLeast(1))) }, { change(item.copy(sets = (item.sets + 1).coerceAtMost(15))) })
+                        CountRow(
+                            "${exercise.repUnit} von", "${item.repMin}",
+                            { change(item.copy(repMin = (item.repMin - step).coerceAtLeast(1))) },
+                            { change(item.copy(repMin = item.repMin + step, repMax = maxOf(item.repMax, item.repMin + step))) },
+                        )
+                        CountRow(
+                            "${exercise.repUnit} bis", "${item.repMax}",
+                            { (item.repMax - step).coerceAtLeast(1).let { change(item.copy(repMax = it, repMin = minOf(item.repMin, it))) } },
+                            { change(item.copy(repMax = item.repMax + step)) },
+                        )
+                        CountRow("Pause", clock(item.restSec.toLong()), { change(item.copy(restSec = (item.restSec - 15).coerceAtLeast(0))) }, { change(item.copy(restSec = (item.restSec + 15).coerceAtMost(900))) })
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            IconButton(Icons.UP, "Nach oben", color = C.Knopf) { change(day.copy(items = day.items.moved(i, -1))) }
+                            IconButton(Icons.DOWN, "Nach unten", color = C.Knopf) { change(day.copy(items = day.items.moved(i, 1))) }
+                            SmallButton("Entfernen", Modifier.weight(1f), Icons.TRASH) { change(day.copy(items = day.items - item)) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Fügt eine Übung in den bearbeiteten Trainingstag ein. */
+fun addToDay(vm: AppViewModel, dayId: String, exerciseId: String) {
+    val plan = vm.draft ?: return
+    val exercise = vm.data.exercise(exerciseId)
+    val item = when {
+        exercise.timed -> PlanItem(exerciseId = exerciseId, repMin = 30, repMax = 60, restSec = 60)
+        exercise.main -> PlanItem(exerciseId = exerciseId, repMin = 6, repMax = 10, restSec = 150)
+        else -> PlanItem(exerciseId = exerciseId, repMin = 8, repMax = 12, restSec = 90)
+    }
+    vm.draft = plan.copy(days = plan.days.map { if (it.id == dayId) it.copy(items = it.items + item) else it })
+}

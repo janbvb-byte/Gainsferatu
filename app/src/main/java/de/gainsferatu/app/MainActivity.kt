@@ -1,0 +1,239 @@
+package de.gainsferatu.app
+
+import android.Manifest
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import de.gainsferatu.app.data.BackupCodec
+import de.gainsferatu.app.data.BackupException
+import de.gainsferatu.app.ui.*
+import kotlinx.coroutines.delay
+import java.io.IOException
+import java.time.LocalDate
+import kotlin.math.roundToInt
+
+class MainActivity : ComponentActivity() {
+    private val vm by viewModels<AppViewModel>()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge(SystemBarStyle.dark(0), SystemBarStyle.dark(0))
+        super.onCreate(savedInstanceState)
+        setContent { GainsferatuTheme { App(vm, this) } }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        RestAlarm.appVisible = true
+    }
+
+    override fun onStop() {
+        RestAlarm.appVisible = false
+        vm.flush()
+        super.onStop()
+    }
+}
+
+@Composable
+fun App(vm: AppViewModel, activity: ComponentActivity) {
+    val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    val saveFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) vm.message = Message(if (write(activity, uri, vm.exportJson())) "Sicherung gespeichert" else "Speichern hat nicht geklappt")
+    }
+    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) openBackup(vm, activity, uri)
+    }
+    val fileName = "gainsferatu-${LocalDate.now()}.json"
+    val screen = vm.screen
+    val isTab = screen == Screen.Training || screen == Screen.Statistics || screen == Screen.Body
+
+    KeepScreenOn(activity, screen == Screen.Workout || (screen == Screen.Cardio && vm.running.hiit != null))
+    BackHandler(vm.sheet != null || vm.backStack.size > 1 || screen != Screen.Training) {
+        if (screen == Screen.PlanEdit && vm.sheet == null) leavePlanEditor(vm) else vm.back()
+    }
+
+    Box(Modifier.fillMaxSize().background(C.Nacht)) {
+        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+            Box(Modifier.weight(1f)) {
+                key(screen) {
+                    when (screen) {
+                        Screen.Training -> TrainingScreen(vm) {
+                            if (Build.VERSION.SDK_INT >= 33 && !RestAlarm.canNotify(activity)) {
+                                askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                        }
+                        Screen.Statistics -> StatisticsScreen(vm)
+                        Screen.Body -> BodyScreen(vm)
+                        Screen.Plans -> PlansScreen(vm)
+                        Screen.PlanEdit -> PlanEditScreen(vm)
+                        is Screen.DayEdit -> DayEditScreen(vm, screen.dayId)
+                        is Screen.Library -> LibraryScreen(vm, screen)
+                        is Screen.ExerciseInfo -> ExerciseInfoScreen(vm, screen)
+                        is Screen.ExerciseEdit -> ExerciseEditScreen(vm, screen.id)
+                        Screen.Workout -> WorkoutScreen(vm)
+                        is Screen.MaxAttempt -> MaxScreen(vm, screen.item)
+                        is Screen.Summary -> SummaryScreen(vm, screen)
+                        is Screen.SessionInfo -> SessionInfoScreen(vm, screen.sessionId)
+                        Screen.Cardio -> CardioScreen(vm)
+                        Screen.Options -> OptionsScreen(
+                            vm,
+                            onExport = { BackupShare.share(activity, fileName, vm.exportJson()) },
+                            onSaveFile = { saveFile.launch(fileName) },
+                            // Manche Dateimanager melden JSON-Dateien mit einem anderen Typ, deshalb sind alle wählbar.
+                            onImport = { pickFile.launch(arrayOf("*/*")) },
+                        )
+                    }
+                }
+                MessageBar(vm, Modifier.align(Alignment.BottomCenter))
+            }
+            if (isTab) TabBar(vm, screen)
+        }
+        vm.sheet?.let { sheet -> SheetHost({ vm.sheet = null }) { sheet() } }
+        if (vm.data.settings.mailButton) {
+            MailButton(vm) {
+                Feedback.send(activity, screen.title) {
+                    vm.message = Message("Keine E-Mail-App gefunden. Richte zum Beispiel Gmail ein.")
+                }
+            }
+        }
+    }
+}
+
+private fun write(activity: ComponentActivity, uri: Uri, text: String): Boolean = try {
+    val stream = activity.contentResolver.openOutputStream(uri, "wt")
+    stream?.use { it.write(text.encodeToByteArray()) } != null
+} catch (_: IOException) {
+    false
+}
+
+private fun openBackup(vm: AppViewModel, activity: ComponentActivity, uri: Uri) {
+    try {
+        val text = activity.contentResolver.openInputStream(uri)?.use { it.readBytes().decodeToString() }
+            ?: throw IOException("Datei nicht lesbar")
+        val backup = BackupCodec.decode(text)
+        vm.sheet = { ImportSheet(vm, backup) }
+    } catch (e: BackupException) {
+        vm.message = Message(e.message.orEmpty())
+    } catch (_: IOException) {
+        vm.message = Message("Die Datei lässt sich nicht lesen.")
+    }
+}
+
+@Composable
+private fun KeepScreenOn(activity: ComponentActivity, on: Boolean) = DisposableEffect(on) {
+    if (on) activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    onDispose { activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+}
+
+@Composable
+private fun TabBar(vm: AppViewModel, current: Screen) = Column {
+    Divider()
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+        listOf(
+            Triple(Screen.Training, Icons.DUMBBELL, "Training"),
+            Triple(Screen.Statistics, Icons.CHART, "Statistik"),
+            Triple(Screen.Body, Icons.BODY, "Körper"),
+        ).forEach { (screen, icon, label) ->
+            val on = screen == current
+            Column(
+                Modifier.weight(1f).heightIn(min = 64.dp).clickable(role = Role.Tab) { vm.tab(screen) },
+                Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+                Alignment.CenterHorizontally,
+            ) {
+                LineIcon(icon, color = if (on) C.Lachs else C.Leise)
+                T(label, size = 13.sp, color = if (on) C.Lachs else C.Leise, weight = if (on) FontWeight.SemiBold else FontWeight.Medium)
+            }
+        }
+    }
+}
+
+@Composable
+private fun MessageBar(vm: AppViewModel, modifier: Modifier) {
+    val message = vm.message ?: return
+    LaunchedEffect(message) {
+        delay(if (message.action == null) 5_000 else 8_000)
+        if (vm.message === message) vm.message = null
+    }
+    Row(
+        modifier.padding(16.dp).fillMaxWidth().shadow(8.dp, RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp))
+            .background(C.Text).padding(start = 14.dp, end = 6.dp).heightIn(min = 52.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        T(message.text, Modifier.weight(1f).padding(vertical = 8.dp), 15.sp, C.Nacht)
+        if (message.action != null) {
+            SmallButton(message.action, color = C.Nacht, height = 44.dp, padding = 12.dp, size = 14.sp) {
+                vm.message = null
+                message.onAction()
+            }
+        }
+    }
+}
+
+/** Weißer Knopf am rechten Rand, senkrecht verschiebbar. Schickt einen Screenshot per E-Mail. */
+@Composable
+private fun MailButton(vm: AppViewModel, onClick: () -> Unit) = BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
+    val range = with(LocalDensity.current) { (maxHeight - 60.dp).toPx() }.coerceAtLeast(1f)
+    var pos by remember { mutableFloatStateOf(vm.data.settings.mailButtonPos) }
+    val drag = rememberDraggableState { delta -> pos = (pos + delta / range).coerceIn(0f, 1f) }
+    Box(
+        Modifier.align(Alignment.TopEnd).offset { IntOffset(0, (pos * range).roundToInt()) }
+            // Die Fläche zum Treffen ist breiter als der sichtbare Knopf.
+            .size(36.dp, 60.dp)
+            .draggable(drag, Orientation.Vertical, onDragStopped = { vm.settings { it.copy(mailButtonPos = pos) } })
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = "Problem per E-Mail melden" },
+        Alignment.CenterEnd,
+    ) {
+        val shape = RoundedCornerShape(topStart = 12.dp, bottomStart = 12.dp)
+        Box(Modifier.size(26.dp, 60.dp).shadow(6.dp, shape).background(Color.White, shape), Alignment.Center) {
+            LineIcon(Icons.MAIL, 18.dp, Color.Black)
+        }
+    }
+}

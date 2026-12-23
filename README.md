@@ -1,0 +1,26 @@
+# Gainsferatu
+
+Android-App für Krafttraining in Zyklen mit Deload, Ausdauer und Körperdaten. Alle Daten liegen auf dem Gerät.
+
+## Bauen und testen
+
+Braucht JDK 21 und das Android SDK (Plattform 36).
+
+```
+./gradlew testDebugUnitTest   # Tests, Screenshots landen in app/build/screenshots
+./gradlew assembleRelease     # APK in app/build/outputs/apk/release
+```
+
+`app/test.keystore` ist ein fester Testschlüssel ohne Geheimnis. Er sorgt dafür, dass neue Testversionen über die alte
+installiert werden können. Vor einer Veröffentlichung im Play Store gehören ein eigener Schlüssel dazu und der
+E-Mail-Knopf samt Adresse (`Sharing.kt`) heraus. Außerdem ist dann `USE_EXACT_ALARM` für den Pausenwecker zu prüfen.
+
+## Aufbau
+
+- `data/`: Datenmodell, Übungskatalog, Speichern als JSON, Umzugsdatei
+- `domain/Rules.kt`: Rechenregeln für Vorschläge, Maximum, Deload, Kalorien
+- `ui/`: Bildschirme in Jetpack Compose
+- `RestAlarm.kt`: Pausenwecker über den AlarmManager
+- `AppViewModel.kt`: Zustand und Abläufe
+
+Schriften: Barlow und Grenze Gotisch, beide unter der SIL Open Font License (`licenses/`).

@@ -1,0 +1,69 @@
+package de.gainsferatu.app.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import de.gainsferatu.app.AppViewModel
+import de.gainsferatu.app.BuildConfig
+import de.gainsferatu.app.RestAlarm
+import de.gainsferatu.app.data.Backup
+import de.gainsferatu.app.data.SessionKind
+
+@Composable
+fun OptionsScreen(vm: AppViewModel, onExport: () -> Unit, onSaveFile: () -> Unit, onImport: () -> Unit) {
+    val s = vm.data.settings
+    val context = LocalContext.current
+    Page("Einstellungen", onBack = { vm.back() }) {
+        Card {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Heading("Sichern und Handy wechseln")
+                T(
+                    "Eine Datei enthält alles: Pläne, Verlauf, eigene Übungen, Körperdaten und Einstellungen. Schick sie an dein neues Handy und importiere sie dort.",
+                    size = 15.sp, color = C.Leise,
+                )
+                BigButton("Alles exportieren", onClick = onExport)
+                SmallButton("Als Datei auf dem Handy speichern", Modifier.fillMaxWidth(), onClick = onSaveFile)
+                SmallButton("Importieren", Modifier.fillMaxWidth(), Icons.IMPORT, onClick = onImport)
+            }
+        }
+        Heading("Steigerung")
+        CountRow("Oberkörper, kg", kgText(s.incUpper), { vm.settings { it.copy(incUpper = (it.incUpper - 0.5).coerceAtLeast(0.5)) } }, { vm.settings { it.copy(incUpper = (it.incUpper + 0.5).coerceAtMost(10.0)) } })
+        CountRow("Unterkörper, kg", kgText(s.incLower), { vm.settings { it.copy(incLower = (it.incLower - 0.5).coerceAtLeast(0.5)) } }, { vm.settings { it.copy(incLower = (it.incLower + 0.5).coerceAtMost(20.0)) } })
+        CountRow("Senken nach zweimal verfehlt, %", "${s.failDropPct}", { vm.settings { it.copy(failDropPct = (it.failDropPct - 1).coerceAtLeast(1)) } }, { vm.settings { it.copy(failDropPct = (it.failDropPct + 1).coerceAtMost(30)) } })
+        CountRow("Gewichte runden auf, kg", kgText(s.roundTo), { vm.settings { it.copy(roundTo = (it.roundTo - 0.5).coerceAtLeast(0.5)) } }, { vm.settings { it.copy(roundTo = (it.roundTo + 0.5).coerceAtMost(10.0)) } })
+        Heading("Deload")
+        CountRow("Weniger Sätze, %", "${s.deloadSetsPct}", { vm.settings { it.copy(deloadSetsPct = (it.deloadSetsPct - 5).coerceAtLeast(0)) } }, { vm.settings { it.copy(deloadSetsPct = (it.deloadSetsPct + 5).coerceAtMost(80)) } })
+        CountRow("Weniger Gewicht, %", "${s.deloadKgPct}", { vm.settings { it.copy(deloadKgPct = (it.deloadKgPct - 5).coerceAtLeast(0)) } }, { vm.settings { it.copy(deloadKgPct = (it.deloadKgPct + 5).coerceAtMost(60)) } })
+        Heading("Pausenwecker")
+        if (!RestAlarm.canNotify(context)) {
+            Tip("Benachrichtigungen sind aus. Bei gesperrtem Bildschirm fehlt dir dann die Restzeit. Erlaube sie in den Android-Einstellungen.")
+        }
+        SmallButton("Klingelton anhören", Modifier.fillMaxWidth(), Icons.PLAY) { RestAlarm.playBell(context) }
+        Heading("E-Mail-Knopf am Rand")
+        Segmented(listOf("An", "Aus"), if (s.mailButton) 0 else 1) { i -> vm.settings { it.copy(mailButton = i == 0) } }
+        T("Gainsferatu ${BuildConfig.VERSION_NAME}. Alle Daten bleiben auf deinem Gerät, bis du sie selbst teilst.", size = 14.sp, color = C.Leise)
+    }
+}
+
+/** Zeigt vor dem Import, was in der Datei steckt. */
+@Composable
+fun ImportSheet(vm: AppViewModel, backup: Backup) {
+    val d = backup.data
+    Heading("Diese Sicherung übernehmen?")
+    T(
+        (if (backup.exportedAt > 0) "Vom ${longDate(de.gainsferatu.app.domain.Rules.date(backup.exportedAt))}: " else "") +
+            "${d.plans.size} Pläne, ${d.sessions.count { !it.skipped }} Einheiten, davon ${d.sessions.count { it.kind == SessionKind.KRAFT && !it.skipped }} Krafttraining, " +
+            "${d.customExercises.size} eigene Übungen und ${d.measurements.size} Messungen.",
+    )
+    T("Alles, was jetzt auf diesem Handy in der App steht, wird ersetzt.", color = C.Leise)
+    BigButton("Ersetzen und übernehmen") {
+        vm.sheet = null
+        vm.import(backup)
+    }
+    SmallButton("Abbrechen", Modifier.fillMaxWidth()) { vm.sheet = null }
+}

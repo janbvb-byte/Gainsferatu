@@ -1,0 +1,177 @@
+package de.gainsferatu.app
+
+import de.gainsferatu.app.data.AppData
+import de.gainsferatu.app.data.Backup
+import de.gainsferatu.app.data.BackupCodec
+import de.gainsferatu.app.data.BackupException
+import de.gainsferatu.app.data.Catalog
+import de.gainsferatu.app.data.LoggedExercise
+import de.gainsferatu.app.data.LoggedSet
+import de.gainsferatu.app.data.Measurement
+import de.gainsferatu.app.data.Plan
+import de.gainsferatu.app.data.Session
+import de.gainsferatu.app.data.SetKind
+import de.gainsferatu.app.data.Settings
+import de.gainsferatu.app.data.StarterPlans
+import de.gainsferatu.app.domain.Past
+import de.gainsferatu.app.domain.Rules
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalDate
+
+class RulesTest {
+    private val settings = Settings()
+    private val bench = Catalog.byId.getValue("bankdruecken")
+    private val squat = Catalog.byId.getValue("kniebeuge")
+    private val now = 1_798_000_000_000L
+
+    private fun session(daysAgo: Int, id: String, vararg sets: LoggedSet, recovery: Int? = null, deload: Boolean = false) = Session(
+        title = "Test",
+        startedAt = now - daysAgo * Rules.DAY_MS,
+        deload = deload,
+        recovery = recovery,
+        exercises = listOf(LoggedExercise(id, 6, 8, sets.toList())),
+    )
+
+    private fun past(vararg reps: Int, kg: Double = 82.5, rpe: Int = 8): Past {
+        val s = session(7, bench.id, *reps.map { LoggedSet(kg, it, rpe) }.toTypedArray())
+        return Past(s, s.exercises.single())
+    }
+
+    private fun suggest(vararg past: Past) = Rules.suggest(bench, 6, 8, 0, past.toList(), settings)!!
+
+    @Test
+    fun `Epley wie im Beispiel der Anforderungen`() {
+        assertEquals(107.9, Rules.oneRepMax(LoggedSet(92.5, 5, 9))!!, 0.05)
+        assertEquals(104.5, Rules.oneRepMax(LoggedSet(82.5, 8, 8))!!, 0.05)
+        assertNull(Rules.oneRepMax(LoggedSet(60.0, 11, 8)))
+        assertEquals(100.0, Rules.oneRepMax(LoggedSet(100.0, 1, 10))!!, 0.0)
+    }
+
+    @Test
+    fun `Alle oben heisst schwerer`() {
+        val s = suggest(past(8, 8, 8, 8))
+        assertEquals(85.0, s.kg, 0.0)
+        assertEquals(6, s.reps)
+        assertEquals(105.0, Rules.suggest(squat, 6, 8, 0, listOf(past(8, 8, kg = 100.0)), settings)!!.kg, 0.0)
+    }
+
+    @Test
+    fun `Alle oben aber RPE 10 heisst halten`() = assertEquals(82.5, suggest(past(8, 8, rpe = 10)).kg, 0.0)
+
+    @Test
+    fun `Im Bereich heisst eine Wiederholung mehr`() {
+        val s = suggest(past(7, 7, 6))
+        assertEquals(82.5, s.kg, 0.0)
+        assertEquals(8, s.reps)
+    }
+
+    @Test
+    fun `Einmal darunter wiederholen, zweimal senken`() {
+        assertEquals(82.5, suggest(past(6, 5), past(7, 7)).kg, 0.0)
+        assertEquals(77.5, suggest(past(6, 5), past(5, 5)).kg, 0.0)
+        // Auch leichte Gewichte werden wirklich leichter.
+        assertEquals(7.5, suggest(past(5, kg = 10.0), past(5, kg = 10.0)).kg, 0.0)
+    }
+
+    @Test
+    fun `Deload wie in den Mock-ups`() {
+        assertEquals(listOf(2, 2), listOf(4, 3).map { Rules.deloadSets(it, settings) })
+        assertEquals(listOf(77.5, 30.0, 50.0, 10.0, 32.5), listOf(85.0, 32.5, 55.0, 12.0, 35.0).map { Rules.deloadKg(it, settings) })
+        assertEquals(1, Rules.deloadSets(1, settings))
+    }
+
+    @Test
+    fun `Max-Versuch wie in den Mock-ups`() {
+        val steps = Rules.maxSteps(108.0, 1, settings)
+        assertEquals(listOf(55.0, 75.0, 87.5, 97.5, 102.5, 107.5, 110.0), steps.map { it.kg })
+        assertEquals(listOf(5, 3, 2, 1, 1, 1, 1), steps.map { it.reps })
+        val light = Rules.maxSteps(12.0, 5, settings).filter { it.kind == SetKind.VERSUCH }.map { it.kg }
+        assertEquals(light.sorted().distinct(), light)
+    }
+
+    @Test
+    fun `Zyklus zaehlt Kalenderwochen und beginnt nach dem Deload neu`() {
+        val monday = LocalDate.of(2026, 12, 21)
+        val plan = Plan(name = "x", loadWeeks = 4, cycleStart = monday.toEpochDay())
+        assertEquals(0, Rules.weekIndex(plan, monday.plusDays(6)))
+        assertEquals(1, Rules.weekIndex(plan, monday.plusDays(7)))
+        assertTrue(Rules.isDeloadWeek(plan, monday.plusWeeks(4)))
+        assertEquals(0, Rules.weekIndex(plan, monday.plusWeeks(5)))
+        assertEquals(4, Rules.weekIndex(Rules.withWeek(plan, 4, monday.plusDays(3)), monday.plusDays(3)))
+        assertEquals(0, Rules.weekIndex(plan.copy(cycleStart = null), monday.plusWeeks(9)))
+    }
+
+    @Test
+    fun `Deload-Vorschlag braucht zwei Zeichen`() {
+        val plan = Plan(name = "x")
+        val oneSign = AppData(
+            sessions = listOf(
+                session(1, bench.id, LoggedSet(80.0, 5, 8)),
+                session(8, bench.id, LoggedSet(82.5, 5, 8)),
+            ),
+        )
+        assertNull(Rules.deloadHint(oneSign, plan, now))
+        val twoSigns = AppData(
+            sessions = listOf(
+                session(1, bench.id, LoggedSet(80.0, 5, 10), recovery = 2),
+                session(8, bench.id, LoggedSet(80.0, 5, 8), recovery = 1),
+            ),
+        )
+        assertEquals(3, Rules.deloadHint(twoSigns, plan, now)!!.reasons.size)
+        assertNull(Rules.deloadHint(twoSigns, plan.copy(deloadSnoozedUntil = Rules.date(now).toEpochDay() + 7), now))
+        val afterDeload = twoSigns.copy(sessions = twoSigns.sessions + session(0, bench.id, LoggedSet(70.0, 6, 6), deload = true))
+        assertNull(Rules.deloadHint(afterDeload, plan, now))
+    }
+
+    @Test
+    fun `Kalorien brauchen ein Koerpergewicht`() {
+        val log = listOf(LoggedExercise(bench.id, 6, 8, listOf(LoggedSet(80.0, 8, 8))))
+        assertNull(Rules.strengthKcal(AppData(), log, 3600))
+        val data = AppData(measurements = listOf(Measurement(at = now, kg = 80.0)))
+        assertEquals(280, Rules.strengthKcal(data, log, 3600))
+        assertEquals(400, Rules.strengthKcal(data, listOf(log[0].copy(exerciseId = squat.id)), 3600))
+    }
+
+    @Test
+    fun `Umzugsdatei bringt alles unveraendert zurueck`() {
+        val plans = StarterPlans.create()
+        val data = AppData(
+            plans = plans,
+            standardPlanId = plans[1].id,
+            customExercises = listOf(bench.copy(id = "eigene-1", name = "Käfigdrücken", custom = true)),
+            sessions = listOf(session(3, bench.id, LoggedSet(82.5, 8, 8))),
+            measurements = listOf(Measurement(at = now, kg = 82.4, fatPct = 17.8)),
+            settings = Settings(incUpper = 1.5, mailButton = false),
+        )
+        assertEquals(data, BackupCodec.decode(BackupCodec.encode(Backup(data = data))).data)
+    }
+
+    @Test
+    fun `Fremde oder neuere Dateien werden abgelehnt`() {
+        listOf("", "hallo", "{}", "[1]", BackupCodec.encode(Backup(data = AppData())).dropLast(5)).forEach { text ->
+            assertThrows(BackupException::class.java) { BackupCodec.decode(text) }
+        }
+        val newer = BackupCodec.encode(Backup(version = 2, data = AppData()))
+        assertTrue(assertThrows(BackupException::class.java) { BackupCodec.decode(newer) }.message!!.contains("neueren"))
+    }
+
+    @Test
+    fun `Katalog und Startplaene sind vollstaendig`() {
+        assertEquals(Catalog.all.size, Catalog.byId.size)
+        assertEquals(Catalog.all.size, Catalog.all.map { it.name }.distinct().size)
+        Catalog.all.forEach {
+            assertTrue(it.id, it.primary.isNotEmpty() && it.steps.size >= 2 && it.mistakes.isNotEmpty())
+            assertTrue(it.id, (it.primary intersect it.secondary.toSet()).isEmpty())
+        }
+        StarterPlans.create().flatMap { it.days }.flatMap { it.items }.forEach {
+            assertNotNull(it.exerciseId, Catalog.byId[it.exerciseId])
+            assertTrue(it.repMin <= it.repMax)
+        }
+        Settings().hiitExercises.forEach { assertNotNull(it, Catalog.byId[it]) }
+    }
+}
