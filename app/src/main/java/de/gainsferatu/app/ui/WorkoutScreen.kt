@@ -39,11 +39,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import de.gainsferatu.app.AppViewModel
@@ -98,7 +100,15 @@ private fun TopBar(vm: AppViewModel, s: ActiveSession) = Row(
         Alignment.Center,
     ) { LineIcon(Icons.DOWN) }
     Row(Modifier.weight(1f).offset(x = (-10).dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-        Title(s.title, Modifier.weight(1f, fill = false), if (s.title.length > 9 || LocalDensity.current.fontScale > 1.1f) 24.sp else 34.sp)
+        // Lange Namen und lange Zeiten teilen sich eine Zeile, deshalb passt sich die Schrift an.
+        BasicText(
+            s.title,
+            Modifier.weight(1f, fill = false).semantics { heading() },
+            TextStyle(C.Text, fontWeight = FontWeight.SemiBold, fontFamily = Grenze),
+            overflow = TextOverflow.Ellipsis,
+            maxLines = 1,
+            autoSize = TextAutoSize.StepBased(18.sp, 34.sp, 1.sp),
+        )
         val paused = s.pausedAt != null
         Row(
             Modifier.heightIn(min = 48.dp).clickable(onClickLabel = if (paused) "Weiterlaufen lassen" else "Zeit anhalten") { vm.togglePause() },
