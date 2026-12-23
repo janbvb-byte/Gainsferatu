@@ -18,41 +18,45 @@ import androidx.compose.ui.test.performTextInput
 import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModelProvider
 import de.gainsferatu.app.data.AppData
-import de.gainsferatu.app.data.DayStat
-import de.gainsferatu.app.data.Source
-import de.gainsferatu.app.domain.BodyValue
-import de.gainsferatu.app.domain.HealthSnapshot
-import de.gainsferatu.app.domain.WatchWorkout
-import de.gainsferatu.app.health.HealthGateway
-import de.gainsferatu.app.health.HealthState
 import de.gainsferatu.app.data.Backup
 import de.gainsferatu.app.data.BackupCodec
+import de.gainsferatu.app.data.DayStat
+import de.gainsferatu.app.data.Equipment
+import de.gainsferatu.app.data.Exercise
 import de.gainsferatu.app.data.LoggedExercise
 import de.gainsferatu.app.data.LoggedSet
 import de.gainsferatu.app.data.Measurement
+import de.gainsferatu.app.data.Muscle
 import de.gainsferatu.app.data.Session
 import de.gainsferatu.app.data.SetState
+import de.gainsferatu.app.data.Source
 import de.gainsferatu.app.data.StarterPlans
 import de.gainsferatu.app.data.Store
+import de.gainsferatu.app.domain.BodyValue
+import de.gainsferatu.app.domain.HealthSnapshot
 import de.gainsferatu.app.domain.Rules
+import de.gainsferatu.app.domain.WatchWorkout
+import de.gainsferatu.app.health.HealthGateway
+import de.gainsferatu.app.health.HealthState
+import de.gainsferatu.app.ui.ExerciseImages
 import de.gainsferatu.app.ui.LibraryMode
 import de.gainsferatu.app.ui.Screen
+import java.io.File
+import java.lang.reflect.Modifier
+import java.time.LocalDate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
-import org.junit.rules.ExternalResource
 import org.junit.Test
+import org.junit.rules.ExternalResource
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import java.io.File
-import java.lang.reflect.Modifier
-import java.time.LocalDate
 
 /** Bedient die App wie auf dem Handy und legt Screenshots unter build/screenshots ab. */
 @RunWith(RobolectricTestRunner::class)
@@ -312,6 +316,34 @@ class AppFlowTest {
         assertEquals(Triple("PAUSE", 0, 20), at(40))
         assertEquals(Triple("ARBEIT", 1, 40), at(60))
         assertEquals("FERTIG", at(8 * 60 - 20).first)
+    }
+
+    @Test
+    fun `Jede Uebung hat ihr Bild und die Quellen stehen in der App`() {
+        val missing = vm.data.allExercises().filter { ExerciseImages.load(app, it.id, 1) == null }
+        assertEquals(emptyList<String>(), missing.map { it.id })
+        val single = vm.data.allExercises().filter { ExerciseImages.load(app, it.id, 2) == null }
+        assertEquals(setOf("plank", "wandsitz", "dead_hang", "ab_wheel"), single.map { it.id }.toSet())
+
+        rule.runOnUiThread { vm.open(Screen.ExerciseInfo("bankdruecken")) }
+        rule.onNodeWithContentDescription("Bankdrücken, Position 2 von 2").assertExists()
+        rule.onNodeWithText("Gerät: Langhantel").performScrollTo()
+        shot("52-anleitung-muskeln")
+        rule.runOnUiThread { vm.open(Screen.ExerciseInfo("plank")) }
+        rule.onNodeWithContentDescription("Unterarmstütz, Haltung").assertExists()
+        shot("53-halteuebung")
+        rule.runOnUiThread {
+            vm.saveExercise(Exercise("", "Fasssprung", Equipment.KOERPERGEWICHT, listOf(Muscle.QUADRIZEPS)))
+            vm.open(Screen.Library(LibraryMode.STOEBERN))
+        }
+        rule.onNodeWithContentDescription("Suche").performTextInput("sprung")
+        shot("54-eigene-ohne-bild")
+
+        rule.runOnUiThread { vm.open(Screen.Options) }
+        rule.onNodeWithText("Bildquellen").performScrollTo().performClick()
+        shot("55-bildquellen")
+        tap("Lizenz CC BY-SA 4.0")
+        assertEquals("https://creativecommons.org/licenses/by-sa/4.0/", shadowOf(app).nextStartedActivity.dataString)
     }
 
     @Test

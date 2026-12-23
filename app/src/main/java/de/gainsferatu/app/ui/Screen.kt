@@ -23,4 +23,5 @@ sealed class Screen(val title: String) {
     data class SessionInfo(val sessionId: String) : Screen("Einheit")
     data object Cardio : Screen("Ausdauer")
     data object Options : Screen("Einstellungen")
+    data object ImageSources : Screen("Bildquellen")
 }

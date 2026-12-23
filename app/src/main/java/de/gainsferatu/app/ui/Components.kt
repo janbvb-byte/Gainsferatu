@@ -162,6 +162,7 @@ object Icons {
     const val SKIP = "M5 5l9 7-9 7zM19 5v14"
     const val SKIP_ALL = "M4 5l7 7-7 7zM12 5l7 7-7 7zM21 5v14"
     const val WATCH = "M8 12a4 4 0 1 0 8 0a4 4 0 1 0 -8 0M9.5 8l.5-5h4l.5 5M9.5 16l.5 5h4l.5-5"
+    const val LINK = "M10 5H5v14h14v-5M13 4h7v7M20 4l-9 9"
     const val IMPORT = "M12 4v11M8 11l4 4 4-4M5 20h14"
 }
 

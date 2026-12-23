@@ -162,6 +162,7 @@ fun App(vm: AppViewModel, activity: ComponentActivity) {
                         is Screen.Summary -> SummaryScreen(vm, screen)
                         is Screen.SessionInfo -> SessionInfoScreen(vm, screen.sessionId)
                         Screen.Cardio -> CardioScreen(vm)
+                        Screen.ImageSources -> ImageSourcesScreen(vm)
                         Screen.Options -> OptionsScreen(
                             vm,
                             onExport = { BackupShare.share(activity, fileName, vm.exportJson()) },

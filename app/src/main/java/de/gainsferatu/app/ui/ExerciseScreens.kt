@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -111,14 +112,14 @@ fun LibraryScreen(vm: AppViewModel, screen: Screen.Library) {
         LazyColumn(Modifier.weight(1f).padding(top = 4.dp), contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             items(found, key = { it.id }) { e ->
                 Row(
-                    Modifier.fillMaxWidth().heightIn(min = 84.dp).clip(RoundedCornerShape(20.dp)).background(C.Karte).clickable { pick(e) }.padding(horizontal = 16.dp, vertical = 14.dp),
+                    Modifier.fillMaxWidth().heightIn(min = 96.dp).clip(RoundedCornerShape(20.dp)).background(C.Karte).clickable { pick(e) }.padding(horizontal = 12.dp, vertical = 12.dp),
                     Arrangement.spacedBy(16.dp),
                     Alignment.CenterVertically,
                 ) {
-                    Box(Modifier.clickable(onClickLabel = "Anleitung öffnen") { vm.open(Screen.ExerciseInfo(e.id)) }) { ExerciseThumb(e, 56.dp) }
+                    Box(Modifier.clickable(onClickLabel = "Anleitung öffnen") { vm.open(Screen.ExerciseInfo(e.id)) }) { ExercisePicture(e) }
                     Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
                         T(e.name, size = 17.sp, weight = FontWeight.Medium, maxLines = 2)
-                        T(e.equipment.label, size = 14.sp, color = C.Leise)
+                        T(listOfNotNull(e.primary.firstOrNull()?.label, e.equipment.label).joinToString(), size = 14.sp, color = C.Leise)
                     }
                 }
             }
@@ -162,17 +163,7 @@ fun ExerciseInfoScreen(vm: AppViewModel, screen: Screen.ExerciseInfo) {
 
 @Composable
 private fun Guide(exercise: Exercise) {
-    Card(gap = 20.dp) {
-        Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly) {
-            BodyView(exercise, showBack = false)
-            BodyView(exercise, showBack = true)
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Legend(C.Rot, "Hauptmuskel", exercise.primary, Modifier.weight(1f))
-            if (exercise.secondary.isNotEmpty()) Legend(C.Lachs, "Hilft mit", exercise.secondary, Modifier.weight(1f))
-        }
-        T("Gerät: ${exercise.equipment.label}", size = 15.sp, color = C.Leise)
-    }
+    ExercisePositions(exercise)
     if (exercise.steps.isNotEmpty()) {
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Heading("So geht es")
@@ -184,6 +175,19 @@ private fun Guide(exercise: Exercise) {
             }
         }
     }
+    Card(gap = 20.dp) {
+        Row(horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                BodyView(exercise, showBack = false, DpSize(56.dp, 162.dp))
+                BodyView(exercise, showBack = true, DpSize(56.dp, 162.dp))
+            }
+            Column(Modifier.weight(1f), Arrangement.spacedBy(16.dp)) {
+                Legend(C.Rot, "Hauptmuskel", exercise.primary)
+                if (exercise.secondary.isNotEmpty()) Legend(C.Lachs, "Hilft mit", exercise.secondary)
+            }
+        }
+        T("Gerät: ${exercise.equipment.label}", size = 15.sp, color = C.Leise)
+    }
     if (exercise.mistakes.isNotEmpty()) {
         Tip {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -194,7 +198,7 @@ private fun Guide(exercise: Exercise) {
 }
 
 @Composable
-private fun Legend(color: Color, label: String, muscles: List<Muscle>, modifier: Modifier) = Row(modifier, Arrangement.spacedBy(12.dp)) {
+private fun Legend(color: Color, label: String, muscles: List<Muscle>) = Row(Modifier, Arrangement.spacedBy(12.dp)) {
     Box(Modifier.padding(top = 5.dp).size(10.dp).background(color, CircleShape))
     Column {
         T(label, size = 15.sp, color = C.Leise)

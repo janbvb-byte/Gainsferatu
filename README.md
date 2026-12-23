@@ -30,4 +30,7 @@ Ob Alpha Progression seine Planseite geändert hat, prüft
 - `RestAlarm.kt`: Pausenwecker über den AlarmManager
 - `AppViewModel.kt`: Zustand und Abläufe
 
+Übungsbilder (`app/src/main/assets/uebungen/`): Everkinetic und Workout Guide (Bryl Lim), CC BY-SA 4.0, bearbeitet. Die App nennt
+sie unter Einstellungen, Bildquellen. Das ist Pflicht und muss bleiben.
+
 Schriften: Barlow und Grenze Gotisch, beide unter der SIL Open Font License (`licenses/`).

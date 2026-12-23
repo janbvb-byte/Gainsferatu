@@ -61,6 +61,7 @@ fun OptionsScreen(vm: AppViewModel, onExport: () -> Unit, onSaveFile: () -> Unit
             Heading("E-Mail-Knopf am Rand")
             Segmented(listOf("An", "Aus"), if (s.mailButton) 0 else 1) { i -> vm.settings { it.copy(mailButton = i == 0) } }
         }
+        SmallButton("Bildquellen", Modifier.fillMaxWidth()) { vm.open(Screen.ImageSources) }
         T("Gainsferatu ${BuildConfig.VERSION_NAME}. Deine Daten bleiben auf deinem Gerät, bis du sie selbst teilst. Ins Internet geht die App nur, wenn du einen Plan per Link importierst.", size = 14.sp, color = C.Leise)
     }
 }

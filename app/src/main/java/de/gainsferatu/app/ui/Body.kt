@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import de.gainsferatu.app.data.Exercise
 import de.gainsferatu.app.data.Muscle
@@ -91,12 +92,12 @@ private fun BodyCanvas(exercise: Exercise, showBack: Boolean, view: Rect, modifi
 }
 
 @Composable
-fun BodyView(exercise: Exercise, showBack: Boolean, modifier: Modifier = Modifier) {
+fun BodyView(exercise: Exercise, showBack: Boolean, size: DpSize = DpSize(92.dp, 264.dp), modifier: Modifier = Modifier) {
     val label = (if (showBack) "Rückseite" else "Vorderseite") + ", Hauptmuskeln: " +
         exercise.primary.joinToString { it.label }
     BodyCanvas(
         exercise, showBack, Rect(14f, 0f, 86f, 208f),
-        modifier.size(92.dp, 264.dp).semantics { contentDescription = label },
+        modifier.size(size).semantics { contentDescription = label },
     )
 }
 
