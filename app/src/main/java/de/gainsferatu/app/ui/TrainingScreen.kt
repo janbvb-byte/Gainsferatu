@@ -165,7 +165,7 @@ private fun ExerciseRow(vm: AppViewModel, item: ActiveItem, deload: Boolean) {
         Arrangement.spacedBy(16.dp),
         Alignment.CenterVertically,
     ) {
-        ExerciseThumb(exercise)
+        ExercisePicture(exercise, 64.dp)
         Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
             T(exercise.name, size = 17.sp, weight = FontWeight.Medium, maxLines = 2)
             T("${item.sets.size} × ${repRange(item.repMin, item.repMax)}" + if (exercise.timed) " s" else "", size = 14.sp, color = C.Leise)

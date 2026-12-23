@@ -95,7 +95,7 @@ private fun Line(vm: AppViewModel, line: ImportLine, onClick: () -> Unit) {
         Arrangement.spacedBy(12.dp),
         Alignment.CenterVertically,
     ) {
-        ExerciseThumb(exercise)
+        ExercisePicture(exercise, 60.dp)
         Column(Modifier.weight(1f)) {
             T(exercise.name, color = color, weight = FontWeight.Medium, maxLines = 2)
             val status = when {

@@ -226,7 +226,7 @@ fun DayEditScreen(vm: AppViewModel, dayId: String) {
             val open = expanded == item.id
             Card(onClick = { expanded = if (open) null else item.id }) {
                 Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-                    ExerciseThumb(exercise)
+                    ExercisePicture(exercise, 60.dp)
                     Column(Modifier.weight(1f)) {
                         T(exercise.name, weight = FontWeight.Medium)
                         T(

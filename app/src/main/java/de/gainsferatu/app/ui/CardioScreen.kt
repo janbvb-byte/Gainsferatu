@@ -106,8 +106,8 @@ fun CardioScreen(vm: AppViewModel) {
             if (s.hiitExercises.isNotEmpty()) {
                 Card(vertical = 8.dp) {
                     s.hiitExercises.forEachIndexed { i, id ->
-                        Row(Modifier.fillMaxWidth().heightIn(min = 68.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
-                            ExerciseThumb(vm.data.exercise(id))
+                        Row(Modifier.fillMaxWidth().heightIn(min = 72.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+                            ExercisePicture(vm.data.exercise(id), 60.dp)
                             T(vm.data.exercise(id).name, Modifier.weight(1f), weight = FontWeight.Medium)
                             IconButton(Icons.CLOSE, "Entfernen", color = Color.Transparent, tint = C.Leise) {
                                 vm.settings { it.copy(hiitExercises = it.hiitExercises.filterIndexed { n, _ -> n != i }) }
