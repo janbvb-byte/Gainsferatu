@@ -1,6 +1,7 @@
 package de.gainsferatu.app.health
 
 import android.content.Context
+import android.util.Log
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.aggregate.AggregateMetric
 import androidx.health.connect.client.aggregate.AggregationResult
@@ -17,6 +18,7 @@ import androidx.health.connect.client.records.StepsRecord
 import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
 import androidx.health.connect.client.records.Vo2MaxRecord
 import androidx.health.connect.client.records.WeightRecord
+import androidx.health.connect.client.records.metadata.DataOrigin
 import androidx.health.connect.client.records.metadata.Device
 import androidx.health.connect.client.records.metadata.Metadata
 import androidx.health.connect.client.request.AggregateGroupByPeriodRequest
@@ -26,10 +28,13 @@ import androidx.health.connect.client.time.TimeRangeFilter
 import de.gainsferatu.app.data.DayStat
 import de.gainsferatu.app.data.Source
 import de.gainsferatu.app.domain.BodyValue
+import de.gainsferatu.app.domain.HealthFeed
 import de.gainsferatu.app.domain.HealthSnapshot
 import de.gainsferatu.app.domain.Sleep
 import de.gainsferatu.app.domain.SleepNight
+import de.gainsferatu.app.domain.StepSource
 import de.gainsferatu.app.domain.WatchWorkout
+import kotlinx.coroutines.CancellationException
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -67,23 +72,32 @@ class HealthConnect(private val context: Context) : HealthGateway {
         val now = Instant.now()
         val range = TimeRangeFilter.between(from, now)
 
-        val steps = if (may(StepsRecord::class)) perDay(StepsRecord.COUNT_TOTAL, firstDay) { it.toInt() } else emptyMap()
+        // Zählen Uhr und Handy beide, mischt Health Connect nach seiner eigenen Rangfolge und kann zu niedrig liegen.
+        // Dann gilt der höhere Wert von Samsung Health.
+        val steps = if (may(StepsRecord::class)) {
+            val mixed = perDay(StepsRecord.COUNT_TOTAL, firstDay) { it.toInt() }
+            val samsung = perDay(StepsRecord.COUNT_TOTAL, firstDay, setOf(DataOrigin(SAMSUNG))) { it.toInt() }
+            (mixed.keys + samsung.keys).associateWith { maxOf(mixed[it] ?: 0, samsung[it] ?: 0) }
+        } else {
+            emptyMap()
+        }
         val kcal = if (may(TotalCaloriesBurnedRecord::class)) {
             perDay(TotalCaloriesBurnedRecord.ENERGY_TOTAL, firstDay) { it.inKilocalories.roundToInt() }
         } else {
             emptyMap()
         }
-        val basal = if (may(BasalMetabolicRateRecord::class)) basalPerDay(all(BasalMetabolicRateRecord::class, range), firstDay) else emptyMap()
-        val nights = if (may(SleepSessionRecord::class)) Sleep.perDay(all(SleepSessionRecord::class, range).map(::night), zone) else emptyMap()
-        val pulse = if (may(HeartRateRecord::class)) {
+        val basal = extra(may(BasalMetabolicRateRecord::class), emptyMap()) { basalPerDay(all(BasalMetabolicRateRecord::class, range), firstDay) }
+        val nights = extra(may(SleepSessionRecord::class), emptyMap()) { Sleep.perDay(all(SleepSessionRecord::class, range).map(::night), zone) }
+        val pulse = extra(may(HeartRateRecord::class), emptyMap()) {
             nights.mapNotNull { (day, list) -> pulse(list.maxBy { it.end - it.start })?.let { day to it } }.toMap()
-        } else {
-            emptyMap()
         }
-        val vo2 = if (may(Vo2MaxRecord::class)) {
+        val vo2 = extra(may(Vo2MaxRecord::class), emptyMap()) {
             all(Vo2MaxRecord::class, range).sortedBy { it.time }.associate { it.time.atZone(zone).toLocalDate().toEpochDay() to it.vo2MillilitersPerMinuteKilogram }
-        } else {
-            emptyMap()
+        }
+        val sessions = if (may(ExerciseSessionRecord::class)) all(ExerciseSessionRecord::class, range) else emptyList()
+        val workouts = sessions.map { workout(it, ::may) }
+        val recent = extra(may(StepsRecord::class), emptyList()) {
+            all(StepsRecord::class, TimeRangeFilter.between(LocalDate.now().minusDays(1).atStartOfDay(zone).toInstant(), now))
         }
         val stats = (steps.keys + kcal.keys + basal.keys + nights.keys + vo2.keys).sorted().map { day ->
             DayStat(day, steps[day], kcal[day], basal[day], nights[day]?.sumOf { it.asleepMin }, pulse[day], vo2[day])
@@ -102,10 +116,38 @@ class HealthConnect(private val context: Context) : HealthGateway {
             } else {
                 emptyList()
             },
-            workouts = if (may(ExerciseSessionRecord::class)) all(ExerciseSessionRecord::class, range).map { workout(it, ::may) } else emptyList(),
+            workouts = workouts,
             mayReadWorkouts = may(ExerciseSessionRecord::class),
             mayReadBody = NEW_IN_7.all(::may),
+            feed = HealthFeed(
+                steps = stepSources(recent, LocalDate.now().atStartOfDay(zone).toInstant()),
+                lastWorkout = workouts.maxByOrNull { it.end },
+                samsungAt = (recent.filter { it.metadata.dataOrigin.packageName == SAMSUNG }.map { it.endTime } +
+                    sessions.filter { it.metadata.dataOrigin.packageName == SAMSUNG }.map { it.endTime }).maxOrNull()?.toEpochMilli(),
+            ),
         )
+    }
+
+    /** Zusatzwerte. Klemmt einer, kommt der Rest trotzdem an. */
+    private suspend fun <T> extra(allowed: Boolean, none: T, read: suspend () -> T): T = if (!allowed) none else try {
+        read()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w("Gainsferatu", "Zusatzwert aus Health Connect fehlt", e)
+        none
+    }
+
+    private fun stepSources(records: List<StepsRecord>, midnight: Instant): List<StepSource> =
+        records.groupBy { sourceName(it.metadata.dataOrigin.packageName) }.map { (name, list) ->
+            StepSource(name, list.filter { it.startTime >= midnight }.sumOf { it.count }.toInt(), list.maxOf { it.endTime }.toEpochMilli())
+        }.sortedByDescending { it.today }
+
+    private fun sourceName(id: String): String = when {
+        id == SAMSUNG -> "Samsung Health"
+        id == "android" || id.startsWith("com.android.healthconnect.phone") -> "Handy"
+        id == "com.google.android.apps.fitness" -> "Google Fit"
+        else -> "Andere App"
     }
 
     /** Ein gemessener Grundumsatz gilt, bis der nächste kommt. */
@@ -128,12 +170,13 @@ class HealthConnect(private val context: Context) : HealthGateway {
         return client.aggregate(AggregateRequest(setOf(HeartRateRecord.BPM_AVG), time))[HeartRateRecord.BPM_AVG]?.toInt()
     }
 
-    private suspend fun <T : Any> perDay(metric: AggregateMetric<T>, firstDay: LocalDate, convert: (T) -> Int): Map<Long, Int> =
+    private suspend fun <T : Any> perDay(metric: AggregateMetric<T>, firstDay: LocalDate, from: Set<DataOrigin> = emptySet(), convert: (T) -> Int): Map<Long, Int> =
         client.aggregateGroupByPeriod(
             AggregateGroupByPeriodRequest(
                 setOf(metric),
                 TimeRangeFilter.between(firstDay.atStartOfDay(), LocalDateTime.now()),
                 Period.ofDays(1),
+                from,
             ),
         ).mapNotNull { day ->
             // Ohne Messwerte rechnet Health Connect einen Grundumsatz mit Standardmaßen aus. Der hat keine Quelle und zählt nicht.
@@ -195,6 +238,8 @@ class HealthConnect(private val context: Context) : HealthGateway {
     }
 
     companion object {
+        const val SAMSUNG = "com.sec.android.app.shealth"
+
         /** Seit 0.7.0 dazugekommen. Wer schon verbunden war, muss sie einmal nachträglich erlauben. */
         private val NEW_IN_7 = listOf(SleepSessionRecord::class, BasalMetabolicRateRecord::class, Vo2MaxRecord::class)
 

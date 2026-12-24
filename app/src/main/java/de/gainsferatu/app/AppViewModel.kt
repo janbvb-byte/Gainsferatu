@@ -48,6 +48,7 @@ import de.gainsferatu.app.domain.Alternatives
 import de.gainsferatu.app.domain.Coach
 import de.gainsferatu.app.domain.ExerciseMatcher
 import de.gainsferatu.app.domain.HealthMerge
+import de.gainsferatu.app.domain.HealthFeed
 import de.gainsferatu.app.domain.HealthSnapshot
 import de.gainsferatu.app.domain.Match
 import de.gainsferatu.app.domain.PlanImport
@@ -915,6 +916,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Zeit des letzten Abgleichs, 0 vor dem ersten. */
     var lastSync by mutableLongStateOf(0L)
         private set
+    /** Welche App beim letzten Abgleich was geliefert hat. */
+    var feed by mutableStateOf(HealthFeed())
+        private set
     /** Health Connect ist verbunden, Schlaf, Grundumsatz oder VO₂max sind aber noch nicht erlaubt. */
     var accessMissing by mutableStateOf(false)
         private set
@@ -933,6 +937,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     val merged = HealthMerge.apply(data, snapshot)
                     if (merged != data) update { merged }
                     lastSync = now()
+                    feed = snapshot.feed
                     accessMissing = !snapshot.mayReadBody
                     if (force) message = Message(syncResult(snapshot, before))
                 }
@@ -954,6 +959,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             !snapshot.mayReadWorkouts -> "Der Zugriff auf Trainings fehlt. Erlaube „Training“ in den Einstellungen unter Uhr."
             new == 1 -> "Abgeglichen, 1 neues Training"
             new > 1 -> "Abgeglichen, $new neue Trainings"
+            snapshot.feed.samsungSilent(now()) -> "Abgeglichen, aber Samsung Health hat seit einem Tag nichts geliefert."
             snapshot.workouts.isEmpty() -> "Abgeglichen. In Health Connect liegt noch kein Training."
             else -> "Abgeglichen, nichts Neues"
         }

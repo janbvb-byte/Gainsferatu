@@ -30,11 +30,13 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -47,7 +49,11 @@ import de.gainsferatu.app.domain.EnergyStats
 import de.gainsferatu.app.domain.Rules
 import de.gainsferatu.app.domain.SportStats
 import de.gainsferatu.app.domain.TrendPoint
+import de.gainsferatu.app.health.HealthConnect
 import de.gainsferatu.app.health.HealthState
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import kotlin.math.PI
 import kotlin.math.roundToInt
 
@@ -68,6 +74,7 @@ fun BodyScreen(vm: AppViewModel, onConnect: () -> Unit) {
         } else if (vm.accessMissing && !vm.data.settings.accessHintOff) {
             AccessHint(vm, onConnect)
         }
+        if (vm.health == HealthState.VERBUNDEN && vm.feed.samsungSilent(now)) SilentHint(vm)
         EnergyCard(vm, now)
         Tiles(vm, now)
         BodyTip.of(vm.data, now)?.let { (fact, advice) ->
@@ -183,7 +190,7 @@ private fun EnergyCard(vm: AppViewModel, now: Long) {
         if (bars.count { it.energy?.total != null } > 1) {
             Divider()
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                EnergyBars(bars, 66.dp, barShare = 0.55f, line = false) { i, bar -> if (i == bars.lastIndex) weekday(bar.from) to true else weekday(bar.from) to false }
+                Bars(bars.mapIndexed { i, b -> energyBar(b, weekday(b.from), i == bars.lastIndex) }, 66.dp, barShare = 0.55f, line = false)
                 remember(data, now) { EnergyStats.average(data, 7, now) }?.let { average ->
                     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                         T("Durchschnitt pro Tag", Modifier.weight(1f), 14.sp, C.Leise)
@@ -218,7 +225,7 @@ private fun Donut(e: Energy) = Box(Modifier.size(140.dp), Alignment.Center) {
 
 // ---- Kacheln ----
 
-private class Tile(val icon: String, val label: String, val value: String, val unit: String, val note: String?)
+private class Tile(val icon: String, val label: String, val value: String, val unit: String, val note: String?, val screen: Screen)
 
 @Composable
 private fun Tiles(vm: AppViewModel, now: Long) {
@@ -232,14 +239,14 @@ private fun Tiles(vm: AppViewModel, now: Long) {
         val todayMin = sport.filter { Rules.date(it.startedAt).toEpochDay() == today }.sumOf { it.durationSec }
         val weekTime = clockHours(sport.sumOf { it.durationSec })
         listOfNotNull(
-            stat?.steps?.let { Tile(Icons.STEPS, "Schritte", thousands(it), "", average(DayStat::steps)?.let { s -> "Schnitt ${thousands((s + 5) / 10 * 10)}" }) },
+            stat?.steps?.let { Tile(Icons.STEPS, "Schritte", thousands(it), "", average(DayStat::steps)?.let { s -> "Schnitt ${thousands((s + 5) / 10 * 10)}" }, Screen.Steps) },
             when {
-                todayMin > 0 -> duration(todayMin).split(" ").let { (value, unit) -> Tile(Icons.CLOCK, "Trainiert", value, unit, "7 Tage $weekTime h") }
-                sport.isNotEmpty() -> Tile(Icons.CLOCK, "Trainiert", weekTime, "h", "in 7 Tagen")
+                todayMin > 0 -> duration(todayMin).split(" ").let { (value, unit) -> Tile(Icons.CLOCK, "Trainiert", value, unit, "7 Tage $weekTime h", Screen.Sport) }
+                sport.isNotEmpty() -> Tile(Icons.CLOCK, "Trainiert", weekTime, "h", "in 7 Tagen", Screen.Sport)
                 else -> null
             },
-            stat?.sleepMin?.let { Tile(Icons.MOON, "Schlaf", clockHours(it * 60L), "h", average(DayStat::sleepMin)?.let { s -> "Schnitt ${clockHours(s * 60L)} h" }) },
-            stat?.sleepPulse?.let { Tile(Icons.HEART, "Puls im Schlaf", "$it", "", average(DayStat::sleepPulse)?.let { s -> "Schnitt $s" }) },
+            stat?.sleepMin?.let { Tile(Icons.MOON, "Schlaf", clockHours(it * 60L), "h", average(DayStat::sleepMin)?.let { s -> "Schnitt ${clockHours(s * 60L)} h" }, Screen.BodyData) },
+            stat?.sleepPulse?.let { Tile(Icons.HEART, "Puls im Schlaf", "$it", "", average(DayStat::sleepPulse)?.let { s -> "Schnitt $s" }, Screen.BodyData) },
         )
     }
     if (tiles.isEmpty()) return
@@ -247,7 +254,7 @@ private fun Tiles(vm: AppViewModel, now: Long) {
         tiles.chunked(2).forEach { pair ->
             Row(Modifier.height(IntrinsicSize.Min), Arrangement.spacedBy(12.dp)) {
                 pair.forEach { t ->
-                    Card(Modifier.weight(1f).fillMaxHeight(), gap = 6.dp, vertical = 16.dp, side = 16.dp) {
+                    Card(Modifier.weight(1f).fillMaxHeight(), gap = 6.dp, vertical = 16.dp, side = 16.dp, onClick = { vm.open(t.screen) }) {
                         Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
                             LineIcon(t.icon, 16.dp, C.Leise)
                             T(t.label, size = 14.sp, color = C.Leise, maxLines = 2)
@@ -385,17 +392,51 @@ private fun AccessHint(vm: AppViewModel, onConnect: () -> Unit) = Card(gap = 12.
     }
 }
 
+private const val SAMSUNG = "Samsung Health"
+private const val SAMSUNG_HELP = "Fehlt etwas? Erlaube in Samsung Health unter Einstellungen, Health Connect, App-Berechtigungen alles. Tipp dort danach auf „Mit Samsung-Konto synchronisieren“ und „Jetzt synchronisieren“."
+
+/** "heute 08:10", "gestern 21:30" */
+private fun timeText(at: Long): String = nearDay(Rules.date(at)).lowercase().let { if (it == "heute" || it == "gestern") it else nearDay(Rules.date(at)) } +
+    " " + Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm"))
+
+@Composable
+private fun FeedRow(label: String, value: String) = Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
+    T(label, Modifier.weight(1f), 15.sp)
+    T(value, Modifier.weight(1.3f), 15.sp, weight = FontWeight.Medium, align = TextAlign.End)
+}
+
+/** Verbunden, aber es kommen nur die Schritte des Handys an. */
+@Composable
+private fun SilentHint(vm: AppViewModel) = Card(gap = 12.dp) {
+    val context = LocalContext.current
+    Heading("Samsung Health liefert gerade nichts")
+    T("Du siehst nur, was dein Handy selbst zählt. Trainings und Schritte der Uhr fehlen. $SAMSUNG_HELP", size = 15.sp, color = C.Leise)
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        context.packageManager.getLaunchIntentForPackage(HealthConnect.SAMSUNG)?.let { open ->
+            SmallButton("Samsung Health öffnen", Modifier.weight(1f), color = C.Text, textColor = C.Nacht) { context.startActivity(open) }
+        }
+        SmallButton("Abgleichen", Modifier.weight(1f)) { vm.syncHealth(force = true) }
+    }
+}
+
 /** Zugriff und Hilfe in den Einstellungen. */
 @Composable
-fun HealthCard(vm: AppViewModel, onConnect: () -> Unit) = Card(gap = 12.dp) {
+fun HealthCard(vm: AppViewModel, onConnect: () -> Unit, onManage: () -> Unit) = Card(gap = 12.dp) {
     if (vm.health != HealthState.VERBUNDEN) {
         ConnectHint(vm, onConnect)
         return@Card
     }
     Heading("Uhr")
-    T("Mit Health Connect verbunden. Fehlt ein Training? Öffne auf dem Handy Samsung Health, dort Einstellungen und Health Connect, und erlaube das Teilen. Danach hier auf Abgleichen drücken.", size = 15.sp, color = C.Leise)
+    T("Mit Health Connect verbunden. Das kam beim letzten Abgleich an:", size = 15.sp, color = C.Leise)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val feed = vm.feed
+        if (feed.steps.none { it.name == SAMSUNG }) FeedRow("Samsung Health", feed.samsungAt?.let { "zuletzt ${timeText(it)}" } ?: "nichts")
+        feed.steps.forEach { FeedRow(it.name, "${thousands(it.today)} Schritte, ${timeText(it.lastAt)}") }
+        FeedRow("Letztes Training", feed.lastWorkout?.let { "${it.title}, ${timeText(it.end)}" } ?: "keins")
+    }
+    T(SAMSUNG_HELP, size = 15.sp, color = C.Leise)
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        SmallButton("Zugriff", Modifier.weight(1f), onClick = onConnect)
+        SmallButton("Zugriff", Modifier.weight(1f), onClick = onManage)
         SmallButton(if (vm.syncing) "Läuft …" else "Abgleichen", Modifier.weight(1f)) { vm.syncHealth(force = true) }
     }
 }

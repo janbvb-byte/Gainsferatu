@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
+import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.PermissionController
 import de.gainsferatu.app.data.ActiveSession
 import de.gainsferatu.app.data.BackupCodec
@@ -152,6 +153,7 @@ fun App(vm: AppViewModel, activity: ComponentActivity) {
                         Screen.Statistics -> StatisticsScreen(vm)
                         Screen.Body -> BodyScreen(vm, connect)
                         Screen.Energy -> EnergyScreen(vm)
+                        Screen.Steps -> StepsScreen(vm)
                         Screen.Sport -> SportScreen(vm)
                         Screen.BodyData -> BodyDataScreen(vm)
                         is Screen.Measure -> MeasureScreen(vm, screen.id)
@@ -176,6 +178,7 @@ fun App(vm: AppViewModel, activity: ComponentActivity) {
                             onSaveFile = { saveFile.launch(fileName) },
                             // Manche Dateimanager melden JSON-Dateien mit einem anderen Typ, deshalb sind alle wählbar.
                             onConnect = connect,
+                            onManageHealth = { if (vm.accessMissing || !openHealthAccess(activity)) connect() },
                             onImport = { pickFile.launch(arrayOf("*/*")) },
                         )
                     }
@@ -213,6 +216,21 @@ private fun read(activity: ComponentActivity, uri: Uri): String? = try {
     }
 } catch (_: IOException) {
     null
+}
+
+/** Öffnet in Health Connect die Rechte von Gainsferatu. Das geht auch, wenn die App dort in der Liste fehlt. */
+private fun openHealthAccess(activity: ComponentActivity): Boolean = try {
+    val page = if (Build.VERSION.SDK_INT >= 34) {
+        Intent("android.health.connect.action.MANAGE_HEALTH_PERMISSIONS").putExtra(Intent.EXTRA_PACKAGE_NAME, activity.packageName)
+    } else {
+        Intent(HealthConnectClient.ACTION_HEALTH_CONNECT_SETTINGS)
+    }
+    activity.startActivity(page)
+    true
+} catch (_: ActivityNotFoundException) {
+    false
+} catch (_: SecurityException) {
+    false
 }
 
 private fun openHealthConnectStore(activity: ComponentActivity) {

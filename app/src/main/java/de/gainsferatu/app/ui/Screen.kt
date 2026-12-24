@@ -13,6 +13,7 @@ sealed class Screen(val title: String) {
     data object Statistics : Screen("Statistik")
     data object Body : Screen("Körper")
     data object Energy : Screen("Verbrauch")
+    data object Steps : Screen("Schritte")
     data object Sport : Screen("Sport")
     data object BodyData : Screen("Körperdaten")
     data class Measure(val id: String? = null) : Screen("Messung")

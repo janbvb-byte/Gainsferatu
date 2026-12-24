@@ -218,3 +218,37 @@ object BodyTip {
         }
     }
 }
+
+/** Schritte eines Tages oder der Tagesschnitt eines Monats. */
+data class StepBar(val from: LocalDate, val month: Boolean, val steps: Int?)
+
+object StepStats {
+    private fun byDay(data: AppData): Map<Long, Int> = data.days.mapNotNull { d -> d.steps?.let { d.day to it } }.toMap()
+
+    fun days(data: AppData, count: Int, now: Long): List<StepBar> {
+        val steps = byDay(data)
+        val today = Rules.date(now)
+        return (count - 1 downTo 0).map { today.minusDays(it.toLong()) }.map { StepBar(it, false, steps[it.toEpochDay()]) }
+    }
+
+    /** Zwölf Monate mit dem Schnitt je Tag. Heute zählt nicht, der Tag läuft noch. */
+    fun months(data: AppData, now: Long): List<StepBar> {
+        val steps = byDay(data)
+        val today = Rules.date(now)
+        return (11 downTo 0).map { back ->
+            val first = today.withDayOfMonth(1).minusMonths(back.toLong())
+            val values = (first.toEpochDay() until minOf(first.plusMonths(1).toEpochDay(), today.toEpochDay())).mapNotNull(steps::get)
+            StepBar(first, true, values.takeIf { it.isNotEmpty() }?.average()?.roundToInt())
+        }
+    }
+
+    /** Volle Tage des Zeitraums ohne heute, [shift] Zeiträume früher. */
+    fun full(data: AppData, count: Int, now: Long, shift: Int = 0): List<Pair<LocalDate, Int>> {
+        val end = Rules.date(now).toEpochDay() - shift.toLong() * count
+        return byDay(data).filterKeys { it in end - count until end }.toSortedMap().map { (day, steps) -> LocalDate.ofEpochDay(day) to steps }
+    }
+
+    /** Schnitt je Wochentag, Montag zuerst. */
+    fun byWeekday(days: List<Pair<LocalDate, Int>>): List<Int?> =
+        (1..7).map { d -> days.filter { it.first.dayOfWeek.value == d }.map { it.second }.takeIf { it.isNotEmpty() }?.average()?.roundToInt() }
+}

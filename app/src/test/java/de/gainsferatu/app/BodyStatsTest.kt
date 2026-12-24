@@ -16,6 +16,7 @@ import de.gainsferatu.app.domain.Sleep
 import de.gainsferatu.app.domain.SleepNight
 import de.gainsferatu.app.domain.Sport
 import de.gainsferatu.app.domain.SportStats
+import de.gainsferatu.app.domain.StepStats
 import de.gainsferatu.app.domain.TrendPoint
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -106,6 +107,16 @@ class BodyStatsTest {
         assertEquals(-1.0, BodyTrend.change(points, 30, 70)!!, 0.0)
         assertEquals(-2.0, BodyTrend.change(points, 365, 70)!!, 0.0)
         assertNull(BodyTrend.change(points.take(1), 30, 70))
+    }
+
+    @Test
+    fun `Schritte ohne heute, mit Zeitraum davor und je Wochentag`() {
+        val data = AppData(days = (0L..14L).map { DayStat(today.toEpochDay() - it, steps = if (it == 0L) 100 else if (it <= 7) 8000 else 6000) })
+        assertEquals(100, StepStats.days(data, 7, noon).last().steps)
+        assertEquals(List(7) { 8000 }, StepStats.full(data, 7, noon).map { it.second })
+        assertEquals(List(7) { 6000 }, StepStats.full(data, 7, noon, shift = 1).map { it.second })
+        assertEquals(List(7) { 7000 }, StepStats.byWeekday(StepStats.full(data, 30, noon)))
+        assertEquals(7000, StepStats.months(data, noon).last().steps)
     }
 
     @Test

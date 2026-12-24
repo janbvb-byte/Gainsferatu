@@ -20,7 +20,23 @@ data class HealthSnapshot(
     val mayReadWorkouts: Boolean = true,
     /** Falsch, wenn Schlaf, Grundumsatz oder VO₂max noch nicht freigegeben sind. */
     val mayReadBody: Boolean = true,
+    val feed: HealthFeed = HealthFeed(),
 )
+
+/** Welche App zuletzt etwas geliefert hat. Hilft, wenn Werte fehlen. */
+data class HealthFeed(
+    val steps: List<StepSource> = emptyList(),
+    /** Neuestes Training in Health Connect, egal von welcher App. */
+    val lastWorkout: WatchWorkout? = null,
+    /** Neuester Eintrag von Samsung Health bei Schritten und Trainings. */
+    val samsungAt: Long? = null,
+) {
+    /** Samsung Health hat seit einem Tag nichts geliefert, das Handy zählt aber Schritte. */
+    fun samsungSilent(now: Long): Boolean = steps.isNotEmpty() && (samsungAt == null || now - samsungAt > Rules.DAY_MS)
+}
+
+/** Schritte von heute aus einer Quelle. */
+data class StepSource(val name: String, val today: Int, val lastAt: Long)
 
 data class BodyValue(val id: String, val at: Long, val value: Double, val source: Source)
 

@@ -44,7 +44,9 @@ import de.gainsferatu.app.data.StarterPlans
 import de.gainsferatu.app.data.Store
 import de.gainsferatu.app.data.Today
 import de.gainsferatu.app.domain.BodyValue
+import de.gainsferatu.app.domain.HealthFeed
 import de.gainsferatu.app.domain.HealthSnapshot
+import de.gainsferatu.app.domain.StepSource
 import de.gainsferatu.app.domain.Rules
 import de.gainsferatu.app.domain.WatchWorkout
 import de.gainsferatu.app.health.HealthGateway
@@ -81,6 +83,7 @@ class AppFlowTest {
             AppViewModel.healthGateway = { FakeHealth }
             FakeHealth.state = HealthState.KEIN_ZUGRIFF
             FakeHealth.mayReadBody = true
+            FakeHealth.feed = HealthFeed()
             AppViewModel.download = { AlphaPage.html() }
             // Die Fabrik für ViewModels hält sonst die Application des vorigen Tests fest.
             ViewModelProvider.AndroidViewModelFactory::class.java.declaredFields
@@ -592,6 +595,27 @@ class AppFlowTest {
     @Config(sdk = [35], qualifiers = "de-w360dp-h640dp-320dpi", fontScale = 1.3f)
     fun `Kleines Handy mit grosser Schrift`() = small("51-gross")
 
+    @Test
+    fun `Schweigt Samsung Health, sagt es die App`() {
+        val now = System.currentTimeMillis()
+        load()
+        FakeHealth.state = HealthState.VERBUNDEN
+        FakeHealth.feed = HealthFeed(listOf(StepSource("Handy", 1200, now)))
+        rule.runOnUiThread { vm.tab(Screen.Body); vm.syncHealth(force = true) }
+        rule.waitUntil(5_000) { vm.feed.steps.isNotEmpty() }
+        rule.runOnUiThread { vm.message = null }
+        rule.onNodeWithText("Samsung Health liefert gerade nichts").assertIsDisplayed()
+        shot("58-samsung-still")
+        FakeHealth.feed = HealthFeed(listOf(StepSource("Samsung Health", 3500, now), StepSource("Handy", 1200, now)), WatchWorkout("k", now, now, false, Source.UHR, title = "Anderes Training"), now)
+        rule.runOnUiThread { vm.syncHealth(force = true) }
+        rule.waitUntil(5_000) { vm.feed.samsungAt != null }
+        rule.onNodeWithText("Samsung Health liefert gerade nichts").assertDoesNotExist()
+        rule.runOnUiThread { vm.message = null; vm.open(Screen.Options) }
+        rule.onNodeWithText("Letztes Training").performScrollTo()
+        rule.onNodeWithText("Zugriff").performScrollTo()
+        shot("59-uhr-quellen")
+    }
+
     /** Körper-Seiten mit Daten der Uhr, denen die neuen Rechte noch fehlen. */
     private fun bodyTour(prefix: String) {
         load()
@@ -611,6 +635,8 @@ class AppFlowTest {
         shot("$prefix-koerper-unten")
         rule.runOnUiThread { vm.open(Screen.Energy) }
         shot("$prefix-verbrauch")
+        rule.runOnUiThread { vm.replace(Screen.Steps) }
+        shot("$prefix-schritte")
         rule.runOnUiThread { vm.replace(Screen.Sport) }
         shot("$prefix-sport")
         rule.runOnUiThread { vm.replace(Screen.BodyData) }
@@ -974,6 +1000,12 @@ class AppFlowTest {
         shot("40e-verbrauch-tag")
         tap("Jahr")
         shot("40f-verbrauch-jahr")
+        rule.runOnUiThread { vm.back() }
+        rule.onNodeWithText("Schritte", substring = true).performScrollTo().performClick()
+        assertEquals(Screen.Steps, vm.screen)
+        shot("40l-schritte")
+        rule.onNodeWithText("Schnitt je Wochentag").performScrollTo()
+        shot("40m-schritte-unten")
         rule.runOnUiThread { vm.back(); vm.open(Screen.Sport) }
         shot("40g-sport")
         rule.onNodeWithText("Alle Einheiten").performScrollTo()
@@ -1003,6 +1035,7 @@ class AppFlowTest {
 private object FakeHealth : HealthGateway {
     var state = HealthState.KEIN_ZUGRIFF
     var mayReadBody = true
+    var feed = HealthFeed()
 
     override suspend fun state() = state
 
@@ -1018,6 +1051,7 @@ private object FakeHealth : HealthGateway {
             fats = listOf(BodyValue("fett", now - hour, 17.8, Source.WAAGE)),
             workouts = listOf(WatchWorkout("lauf", now - 5 * hour, now - 5 * hour + 1_980_000, true, Source.UHR, 6.0, 512, 148, 171), WatchWorkout("kraft", now - 26 * hour, now - 25 * hour, false, Source.UHR, null, 402, 122, 164, "Krafttraining")),
             mayReadBody = mayReadBody,
+            feed = feed,
         )
     }
 }
