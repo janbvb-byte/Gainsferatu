@@ -412,12 +412,12 @@ private fun GoalRow(label: String, done: Int, goal: Int, note: String) = Column(
 @Composable
 internal fun BestRow(vm: AppViewModel, b: ExerciseBest, onClick: (() -> Unit)? = null) = Row(
     Modifier.fillMaxWidth().heightIn(min = 64.dp).then(if (onClick != null) Modifier.clickable(onClickLabel = "Öffnen", onClick = onClick) else Modifier).padding(vertical = 8.dp),
-    Arrangement.spacedBy(14.dp),
+    Arrangement.spacedBy(10.dp),
     Alignment.CenterVertically,
 ) {
     ExercisePicture(b.exercise, 48.dp)
     Column(Modifier.weight(1f)) {
-        T(b.exercise.name, weight = FontWeight.Medium, maxLines = 2)
+        T(b.exercise.name, size = 15.sp, weight = FontWeight.Medium, maxLines = 2)
         T("${nearDay(Rules.date(b.at))}, 1RM\u00A0${oneDigit(b.max)}", size = 14.sp, color = C.Leise)
         if (largeText()) Num(setText(b.exercise, b.set.kg, b.set.reps), size = 21.sp, weight = FontWeight.SemiBold)
     }
