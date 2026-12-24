@@ -27,9 +27,6 @@ data class Suggestion(val kg: Double, val reps: Int, val reason: String, val ban
 
 data class MaxStep(val label: String, val kg: Double, val reps: Int, val restSec: Int, val kind: SetKind)
 
-/** [curve] beginnt mit dem ältesten Wert. */
-data class MaxTrend(val latest: Double, val change: Double?, val curve: List<Double>)
-
 data class DeloadHint(val reasons: List<String>)
 
 object Rules {
@@ -62,14 +59,6 @@ object Rules {
         val now = oneRepMax(kg, reps) ?: return null
         if (now >= before) return null
         return (reps + 1..minOf(repMax, MAX_REPS_FOR_1RM)).firstOrNull { oneRepMax(kg, it)!! > before }
-    }
-
-    /** 1RM des besten Satzes der letzten Einheit und die Änderung zur Einheit vor vier Wochen. Deload zählt nicht. */
-    fun maxTrend(past: List<Past>, now: Long): MaxTrend? {
-        val values = past.filter { !it.session.deload }.mapNotNull { p -> bestMax(p.log)?.let { p.session.startedAt to it } }
-        val latest = values.firstOrNull() ?: return null
-        val before = values.drop(1).firstOrNull { now - it.first >= 28L * DAY_MS }
-        return MaxTrend(latest.second, before?.let { latest.second - it.second }, values.take(8).map { it.second }.reversed())
     }
 
     fun bestMax(log: LoggedExercise): Double? = log.sets.filter { it.kind == SetKind.ARBEIT || it.kind == SetKind.VERSUCH }.mapNotNull(::oneRepMax).maxOrNull()
@@ -282,23 +271,14 @@ object Rules {
 
     // ---- Wochenstatistik ----
 
-    data class GroupStat(val group: MuscleGroup, val sets: Int, val volume: Double)
-
     fun weekSessions(data: AppData, monday: LocalDate): List<Session> =
         data.sessions.filter { monday(date(it.startedAt)) == monday }.sortedByDescending { it.startedAt }
 
-    /** Zählt jeden Arbeitssatz beim Hauptmuskel. */
-    fun groupStats(data: AppData, sessions: List<Session>): List<GroupStat> {
-        val sets = mutableMapOf<MuscleGroup, Int>()
-        val volume = mutableMapOf<MuscleGroup, Double>()
-        sessions.filter { !it.skipped }.flatMap { it.exercises }.forEach { e ->
-            val done = e.sets.filter { it.kind != SetKind.AUFWAERMEN && !it.failed }
-            data.exercise(e.exerciseId).primary.map { it.group }.distinct().forEach { g ->
-                sets.merge(g, done.size, Int::plus)
-                volume.merge(g, done.sumOf { it.kg * it.reps }, Double::plus)
-            }
-        }
-        return MuscleGroup.entries.map { GroupStat(it, sets[it] ?: 0, volume[it] ?: 0.0) }
+    /** Ein Satz zählt ganz, wenn ein Hauptmuskel zur Gruppe gehört, und halb, wenn nur ein Helfer dazugehört. */
+    fun groupShare(exercise: Exercise, group: MuscleGroup): Double = when {
+        exercise.primary.any { it.group == group } -> 1.0
+        exercise.secondary.any { it.group == group } -> 0.5
+        else -> 0.0
     }
 
     /** Leere Langhantel. */

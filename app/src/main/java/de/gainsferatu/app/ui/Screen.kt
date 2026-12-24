@@ -1,6 +1,8 @@
 package de.gainsferatu.app.ui
 
 import de.gainsferatu.app.Record
+import de.gainsferatu.app.data.Metric
+import de.gainsferatu.app.data.Muscle
 import de.gainsferatu.app.data.PlanDay
 
 enum class LibraryMode { STOEBERN, EINHEIT, TRAININGSTAG, HIIT, ZUORDNEN, ERSETZEN }
@@ -11,6 +13,14 @@ enum class PlaceUse { HEUTE, PLAN, BEARBEITEN }
 sealed class Screen(val title: String) {
     data object Training : Screen("Training")
     data object Statistics : Screen("Statistik")
+    data class StatExercise(val id: String, val metric: Metric? = null) : Screen("Übung im Detail")
+    data object StatMuscles : Screen("Muskeln")
+    data class StatMuscle(val muscle: Muscle) : Screen("Muskel")
+    data object Cycles : Screen("Zyklen")
+    data object Bests : Screen("Bestwerte")
+    data object NextWeek : Screen("Nächste Woche")
+    data object CardNew : Screen("Neue Karte")
+    data object CardOrder : Screen("Karten ordnen")
     data object Body : Screen("Körper")
     data object Energy : Screen("Verbrauch")
     data object Steps : Screen("Schritte")

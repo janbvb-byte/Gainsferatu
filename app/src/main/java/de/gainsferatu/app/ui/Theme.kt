@@ -23,6 +23,7 @@ object C {
     val Lachs = Color(0xFFFF8A7E)
     val Blau = Color(0xFF9CC1EE)
     val Bernstein = Color(0xFFF2B950)
+    val Dunkel = Color(0xFF6E2528)
     val Muskel = Color(0xFF5A544B)
     val Grund = Color(0xFF7A7269)
 }

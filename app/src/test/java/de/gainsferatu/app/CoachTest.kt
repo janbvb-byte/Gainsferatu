@@ -13,6 +13,7 @@ import de.gainsferatu.app.data.CoachMemory
 import de.gainsferatu.app.data.Gear
 import de.gainsferatu.app.data.LoggedExercise
 import de.gainsferatu.app.data.LoggedSet
+import de.gainsferatu.app.data.Muscle
 import de.gainsferatu.app.data.Place
 import de.gainsferatu.app.data.PlanItem
 import de.gainsferatu.app.data.SayKind
@@ -25,6 +26,7 @@ import de.gainsferatu.app.data.possibleWith
 import de.gainsferatu.app.domain.Alternatives
 import de.gainsferatu.app.domain.Coach
 import de.gainsferatu.app.domain.Rules
+import de.gainsferatu.app.domain.TrainingStats
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -179,7 +181,8 @@ class CoachTest {
         val s = past(1, "bankdruecken", LoggedSet(80.0, 8, 8), LoggedSet(100.0, 8, 8, SetKind.ZUSATZ))
         val d = data(CoachLevel.NORMAL, s)
         assertEquals(Rules.oneRepMax(80.0, 8), Rules.bestMax(s.exercises[0]))
-        assertEquals(2, Rules.groupStats(d, listOf(s)).first { it.group.label == "Brust" }.sets)
+        assertEquals(2.0, TrainingStats.muscleSets(d, listOf(s))[Muscle.BRUST]!!, 0.0)
+        assertEquals(1.0, TrainingStats.muscleSets(d, listOf(s))[Muscle.TRIZEPS]!!, 0.0)
         assertEquals(82.5, Rules.suggest(exercise("bankdruecken"), 6, 8, 0, Rules.normalPast(d, "bankdruecken"), Settings())!!.kg, 0.0)
     }
 

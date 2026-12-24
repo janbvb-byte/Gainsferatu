@@ -326,12 +326,13 @@ object Coach {
         return (if (before) extraExercise(data, s, item, exercise, voice, now) else null) ?: extraSet(data, item, exercise, voice, now)
     }
 
-    /** Sätze dieser Woche für die Muskelgruppe, die laufende Einheit eingeschlossen. */
-    private fun weekSets(data: AppData, s: ActiveSession, exercise: Exercise, now: Long): Int {
-        val group = exercise.primary.first().group
-        val before = Rules.groupStats(data, Rules.weekSessions(data, Rules.monday(Rules.date(now)))).first { it.group == group }.sets
-        return before + s.items.filter { i -> data.exercise(i.exerciseId).primary.any { it.group == group } }
-            .sumOf { i -> i.sets.count { it.kind != SetKind.AUFWAERMEN && it.state == SetState.FERTIG } }
+    /** Sätze dieser Woche für den Hauptmuskel, die laufende Einheit eingeschlossen. Helfer zählen halb. */
+    private fun weekSets(data: AppData, s: ActiveSession, exercise: Exercise, now: Long): Double {
+        val muscle = exercise.primary.first()
+        val before = TrainingStats.muscleSets(data, Rules.weekSessions(data, Rules.monday(Rules.date(now))))[muscle] ?: 0.0
+        return before + s.items.sumOf { i ->
+            TrainingStats.share(data.exercise(i.exerciseId), muscle) * i.sets.count { it.kind != SetKind.AUFWAERMEN && it.state == SetState.FERTIG }
+        }
     }
 
     private fun extraSet(data: AppData, item: ActiveItem, exercise: Exercise, voice: Voice, now: Long): Say? {

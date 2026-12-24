@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import de.gainsferatu.app.AppViewModel
@@ -328,8 +329,8 @@ fun Moons(loadWeeks: Int, current: Int?, onClick: ((Int) -> Unit)? = null) = Row
 }
 
 @Composable
-private fun Moon(phase: Float, color: Color) = Canvas(Modifier.size(30.dp)) {
-    val r = size.width * 13 / 30
+internal fun Moon(phase: Float, color: Color, size: Dp = 30.dp) = Canvas(Modifier.size(size)) {
+    val r = this.size.width * 13 / 30
     val c = center
     drawCircle(C.Knopf, r, c)
     drawCircle(color, r, c, style = Stroke(1.5.dp.toPx()))

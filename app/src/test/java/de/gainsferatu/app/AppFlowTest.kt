@@ -13,12 +13,19 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModelProvider
 import de.gainsferatu.app.data.AppData
+import de.gainsferatu.app.data.StatSpan
+import de.gainsferatu.app.data.Metric
+import de.gainsferatu.app.data.CycleDay
+import de.gainsferatu.app.data.Cycle
+import de.gainsferatu.app.data.CardKind
 import de.gainsferatu.app.data.Backup
 import de.gainsferatu.app.data.BackupCodec
 import de.gainsferatu.app.data.Band
@@ -471,8 +478,10 @@ class AppFlowTest {
         assertTrue(rule.onAllNodesWithText("104,8").fetchSemanticsNodes().isNotEmpty())
         shot("59-1rm-abschluss")
         rule.runOnUiThread { vm.tab(Screen.Statistics) }
-        rule.onNodeWithText("1RM je Übung").performScrollTo()
-        shot("60-1rm-statistik")
+        rule.onNodeWithText("Bestwerte").performScrollTo().performClick()
+        assertEquals(Screen.Bests, vm.screen)
+        assertTrue(rule.onAllNodesWithText("Heute, 1RM\u00A0104,8").fetchSemanticsNodes().isNotEmpty())
+        shot("60-1rm-bestwerte")
     }
 
     @Test
@@ -568,6 +577,116 @@ class AppFlowTest {
         assertEquals(Screen.Workout, vm.screen)
     }
 
+    private fun statTour(prefix: String) {
+        listOf("Muskeln", "Bankdrücken", "Bestwerte", "Ordnen").forEachIndexed { i, text ->
+            rule.onAllNodesWithText(text).onFirst().performScrollTo()
+            shot("$prefix-$i-uebersicht")
+        }
+        listOf(
+            "uebung" to Screen.StatExercise("bankdruecken"), "muskeln" to Screen.StatMuscles, "muskel" to Screen.StatMuscle(Muscle.BRUST),
+            "zyklen" to Screen.Cycles, "karte" to Screen.CardNew, "ordnen" to Screen.CardOrder, "bestwerte" to Screen.Bests, "woche" to Screen.NextWeek,
+        ).forEach { (name, screen) ->
+            rule.runOnUiThread { vm.open(screen) }
+            shot("$prefix-$name")
+            rule.runOnUiThread { vm.back() }
+        }
+    }
+
+    /** Ein halbes Jahr mit Zyklen aus vier harten Wochen und Deload, dazu das Soll des laufenden Zyklus. */
+    private fun halfYear(): AppData {
+        val base = history()
+        val plan = base.standardPlan!!
+        val now = System.currentTimeMillis()
+        val monday = Rules.monday(LocalDate.now()).toEpochDay()
+        val sessions = (26 downTo 0).flatMap { week ->
+            val deload = (week + 1) % 5 == 0
+            plan.days.take(3).mapIndexedNotNull { d, day ->
+                val date = LocalDate.ofEpochDay(monday - week * 7L + d * 2)
+                if (date > LocalDate.now()) return@mapIndexedNotNull null
+                Session(
+                    title = day.name, planId = plan.id, dayId = day.id, durationSec = 3700L + d * 300, kcal = 310, deload = deload,
+                    startedAt = minOf(now, date.atTime(12, 0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()),
+                    exercises = day.items.map { item ->
+                        val top = if (item.exerciseId == "bankdruecken") 85.0 else 60.0
+                        // Das Schulterdrücken steht seit Wochen.
+                        val kg = (if (item.exerciseId == "schulterdruecken_lh") 50.0 else top - week / 2 * 1.25) * if (deload) 0.9 else 1.0
+                        LoggedExercise(item.exerciseId, item.repMin, item.repMax, List(if (deload) 2 else item.sets) { n -> LoggedSet(kg, item.repMax - n / 2, 7 + n / 2) })
+                    },
+                )
+            }
+        }
+        val start = monday - 21
+        val cycle = Cycle(plan.id, start, 4, plan.days.take(3).map { d -> CycleDay(d.id, d.items.sumOf { it.sets }, d.items.size * 2) })
+        return base.copy(plans = base.plans.map { if (it.id == plan.id) it.copy(cycleStart = start) else it }, sessions = sessions, cycles = listOf(cycle))
+    }
+
+    @Test
+    fun `Statistik zeigt Karten, Details und merkt sich die eigene Ordnung`() {
+        rule.runOnUiThread { vm.import(Backup(data = halfYear())); vm.message = null; vm.tab(Screen.Statistics) }
+        shot("70-statistik")
+        rule.onNodeWithText("Verglichen mit den 3 Monaten davor").assertExists()
+        rule.onNodeWithText("vom Plan", substring = true).assertExists()
+        statTour("71-stat")
+        // Kennzahl ändern und Zeitraum wechseln: beides bleibt gemerkt.
+        rule.onNodeWithContentDescription("Kennzahl Trainings, ändern").performScrollTo().performClick()
+        shot("72-kennzahl")
+        tap("Volumen")
+        assertEquals(Metric.VOLUMEN, vm.data.settings.statCards!!.first().metric)
+        rule.onNodeWithText("Jahr").performScrollTo().performClick()
+        assertEquals(StatSpan.JAHR, vm.data.settings.statSpan)
+        shot("73-jahr")
+        statTour("73-jahr")
+        rule.onNodeWithText("3 Monate").performScrollTo().performClick()
+        // Der Titel öffnet die Details der Übung, Berühren der Kurve zeigt Datum und Wert.
+        rule.onNodeWithText("Bankdrücken").performScrollTo().performClick()
+        assertEquals("bankdruecken", (vm.screen as Screen.StatExercise).id)
+        rule.onNodeWithContentDescription("1RM, Verlauf von", substring = true).performTouchInput { click(centerRight.copy(x = width * 0.4f)) }
+        rule.onNodeWithText("Woche ab", substring = true).assertExists()
+        shot("74-beruehrt")
+        rule.onNodeWithText("RPE").performScrollTo().performClick()
+        rule.onNodeWithContentDescription("RPE, Verlauf von", substring = true).assertExists()
+        shot("74-rpe")
+        rule.onAllNodesWithText("Mo, ", substring = true)[2].performScrollTo()
+        shot("74-einheiten")
+        tapIcon("Andere Übung")
+        shot("75-andere")
+        rule.runOnUiThread { vm.sheet = null; vm.back() }
+        // Neue Karte für einen Muskel.
+        rule.runOnUiThread { vm.open(Screen.CardNew) }
+        tap("Muskel")
+        shot("76-neue-karte-muskel")
+        tap("Körper")
+        shot("76-neue-karte-koerper")
+        tap("Training")
+        shot("76-neue-karte-training")
+        tap("Muskel")
+        tap("Karte hinzufügen")
+        val cards = vm.data.settings.statCards!!
+        assertEquals(CardKind.MUSKEL, cards[cards.indexOfLast { it.kind.own }].kind)
+        rule.onNodeWithText("Brust").performScrollTo()
+        shot("77-karte-muskel")
+        // Ordnen per Ziehen, Entfernen und Zurückholen.
+        rule.runOnUiThread { vm.message = null; vm.open(Screen.CardOrder) }
+        rule.onNodeWithContentDescription("Zyklus verschieben").performTouchInput { down(center); moveBy(androidx.compose.ui.geometry.Offset(0f, 40f)); repeat(8) { moveBy(androidx.compose.ui.geometry.Offset(0f, height / 6f)) }; up() }
+        rule.waitForIdle()
+        assertTrue(vm.data.settings.statCards!!.indexOfFirst { it.kind == CardKind.ZYKLUS } > 1)
+        tapIcon("Bestwerte entfernen")
+        assertTrue(vm.data.settings.statCards!!.none { it.kind == CardKind.BESTWERTE })
+        shot("78-ordnen")
+        rule.runOnUiThread { vm.message = null }
+        rule.onNodeWithText("Bestwerte").performScrollTo().performClick()
+        assertEquals(CardKind.BESTWERTE, vm.data.settings.statCards!!.last().kind)
+        // Zyklus davor
+        rule.runOnUiThread { vm.open(Screen.Cycles) }
+        rule.onNodeWithText("Plan geschafft").assertExists()
+        rule.onNodeWithText("Plan geschafft").performScrollTo()
+        shot("79-zyklus")
+        rule.onNodeWithText("1RM gegen", substring = true).performScrollTo()
+        shot("79-zyklus-1rm")
+        tapIcon("Zyklus davor")
+        rule.onNodeWithText("Plan geschafft").assertDoesNotExist()
+    }
+
     /** 360 dp ist die Breite vieler Handys, zum Beispiel der Galaxy S. */
     private fun small(prefix: String) {
         load()
@@ -583,6 +702,7 @@ class AppFlowTest {
         rule.onNodeWithText("Satz hinzufügen").assertIsDisplayed()
         rule.runOnUiThread { vm.sheet = null; vm.tab(Screen.Statistics) }
         shot("$prefix-statistik")
+        statTour("$prefix-stat")
         rule.runOnUiThread { vm.addExercise("negativbank"); vm.open(Screen.Workout) }
         shot("$prefix-langer-name")
     }
@@ -960,6 +1080,9 @@ class AppFlowTest {
     fun `Empfehlungen uebernehmen und im Training vorausgefuellt sehen`() {
         load()
         rule.runOnUiThread { vm.tab(Screen.Statistics) }
+        rule.onNodeWithText("Nächste Woche").performScrollTo()
+        shot("35b-naechste-woche")
+        tap("Nächste Woche")
         rule.onNodeWithText("Empfehlungen in den Plan übernehmen").performScrollTo()
         shot("36-empfehlungen")
         tap("Empfehlungen in den Plan übernehmen")

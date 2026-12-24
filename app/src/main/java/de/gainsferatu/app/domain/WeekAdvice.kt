@@ -1,12 +1,14 @@
 package de.gainsferatu.app.domain
 
 import de.gainsferatu.app.data.AppData
+import de.gainsferatu.app.data.Muscle
 import de.gainsferatu.app.data.MuscleGroup
 import de.gainsferatu.app.data.Plan
 import de.gainsferatu.app.data.PlanItem
 import de.gainsferatu.app.ui.kgText
 import de.gainsferatu.app.ui.setText
 import java.time.LocalDate
+import kotlin.math.roundToInt
 
 enum class AdviceKind(val label: String) {
     DELOAD("Deload"),
@@ -71,18 +73,24 @@ object WeekAdvice {
         Advice(kind, exercise.name, change, tip.reason, exerciseId = id, applicable = kind != AdviceKind.HALTEN, applied = item.useTip)
     }
 
-    /** Vergleicht die Sätze eines ganzen Plandurchgangs mit dem üblichen Rahmen von 10 bis 20 Sätzen je Muskelgruppe. */
-    private fun volume(data: AppData, plan: Plan): List<Advice> = MuscleGroup.entries.mapNotNull { group ->
-        val sets = plan.days.flatMap { it.items }.filter { hits(data, it, group) }.sumOf { it.sets }
-        when {
-            sets == 0 -> null
-            sets < FEW_SETS -> minOf(STEP, FEW_SETS - sets).let {
-                Advice(AdviceKind.STEIGERN, group.label, sets(it, "mehr"), "Dein Plan hat nur ${sets(sets)}. Ab etwa $FEW_SETS wächst mehr.", group = group, sets = it)
+    /**
+     * Vergleicht die Sätze eines ganzen Plandurchgangs mit dem üblichen Rahmen von 10 bis 20 Sätzen. Helfer zählen halb.
+     * Zu wenig ist es erst, wenn die ganze Gruppe unter 10 bleibt, zu viel, wenn ein einzelner Muskel über 20 kommt.
+     */
+    private fun volume(data: AppData, plan: Plan): List<Advice> {
+        val items = plan.days.flatMap { it.items }.map { data.exercise(it.exerciseId) to it.sets }
+        return MuscleGroup.entries.filter { group -> items.any { (e, _) -> e.primary.any { it.group == group } } }.mapNotNull { group ->
+            val few = items.sumOf { (e, n) -> Rules.groupShare(e, group) * n }.roundToInt()
+            val many = Muscle.entries.filter { it.group == group }.maxOf { m -> items.sumOf { (e, n) -> TrainingStats.share(e, m) * n } }.roundToInt()
+            when {
+                few < FEW_SETS -> minOf(STEP, FEW_SETS - few).let {
+                    Advice(AdviceKind.STEIGERN, group.label, sets(it, "mehr"), "Dein Plan hat nur ${sets(few)}. Ab etwa $FEW_SETS wächst mehr.", group = group, sets = it)
+                }
+                many > MANY_SETS -> minOf(STEP, many - MANY_SETS).let {
+                    Advice(AdviceKind.REDUZIEREN, group.label, sets(it, "weniger"), "Dein Plan hat ${sets(many)}. Mehr als $MANY_SETS bringen kaum noch etwas.", group = group, sets = -it)
+                }
+                else -> null
             }
-            sets > MANY_SETS -> minOf(STEP, sets - MANY_SETS).let {
-                Advice(AdviceKind.REDUZIEREN, group.label, sets(it, "weniger"), "Dein Plan hat ${sets(sets)}. Mehr als $MANY_SETS bringen kaum noch etwas.", group = group, sets = -it)
-            }
-            else -> null
         }
     }
 

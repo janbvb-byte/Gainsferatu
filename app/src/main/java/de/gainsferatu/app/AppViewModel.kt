@@ -38,6 +38,8 @@ import de.gainsferatu.app.data.SetKind
 import de.gainsferatu.app.data.SetState
 import de.gainsferatu.app.data.Settings
 import de.gainsferatu.app.data.StarterPlans
+import de.gainsferatu.app.data.StatCard
+import de.gainsferatu.app.data.StatSpan
 import de.gainsferatu.app.data.Store
 import de.gainsferatu.app.data.Today
 import de.gainsferatu.app.data.newId
@@ -46,6 +48,7 @@ import de.gainsferatu.app.domain.Advice
 import de.gainsferatu.app.domain.AlphaProgression
 import de.gainsferatu.app.domain.Alternatives
 import de.gainsferatu.app.domain.Coach
+import de.gainsferatu.app.domain.CycleStats
 import de.gainsferatu.app.domain.ExerciseMatcher
 import de.gainsferatu.app.domain.HealthMerge
 import de.gainsferatu.app.domain.HealthFeed
@@ -56,6 +59,7 @@ import de.gainsferatu.app.domain.PlanImportException
 import de.gainsferatu.app.domain.RawItem
 import de.gainsferatu.app.domain.Rules
 import de.gainsferatu.app.domain.Spoken
+import de.gainsferatu.app.domain.TrainingStats
 import de.gainsferatu.app.domain.WeekAdvice
 import de.gainsferatu.app.health.HealthConnect
 import de.gainsferatu.app.health.HealthGateway
@@ -104,6 +108,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val loaded = store.loadData()
         data = loaded ?: StarterPlans.create().let { AppData(plans = it, standardPlanId = it.first().id) }
         running = store.loadRunning()
+        rememberCycle()
         if (loaded == null) store.saveData(data)
         if (store.damaged) {
             message = Message("Gespeicherte Daten waren beschädigt. Eine Kopie bleibt auf dem Gerät, bitte melde es per E-Mail.")
@@ -200,6 +205,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setWeek(plan: Plan, week: Int) = updatePlan(plan.id) { Rules.withWeek(it, week, LocalDate.now()) }
+
+    /** Hält zu Beginn eines Zyklus das Soll fest, damit spätere Planänderungen den Vergleich nicht verfälschen. */
+    private fun rememberCycle() {
+        val known = CycleStats.remember(data, LocalDate.now())
+        if (known !== data) update { known }
+    }
+
+    fun setSpan(span: StatSpan) = update { it.copy(settings = it.settings.copy(statSpan = span)) }
+
+    fun changeCards(change: (List<StatCard>) -> List<StatCard>) =
+        update { it.copy(settings = it.settings.copy(statCards = change(TrainingStats.cards(it, LocalDate.now())))) }
 
     /** Diese Woche wird Deload, danach beginnt der Zyklus neu. */
     fun acceptDeload(plan: Plan) = setWeek(plan, plan.loadWeeks)
@@ -350,6 +366,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun start(plan: Plan, day: PlanDay, deload: Boolean, recovery: Int?) {
         if (running.session != null) return
         if (plan.cycleStart == null) setWeek(plan, 0)
+        rememberCycle()
         val away = todayAway(plan, day)
         val items = buildItems(day, deload, away).map { a ->
             if (a.impossible) a.copy(sets = a.sets.map { it.copy(state = SetState.AUSGELASSEN) }) else a
@@ -1076,7 +1093,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val oldData = data
         val oldRunning = running
         RestAlarm.cancel(getApplication())
-        update { backup.data }
+        update { CycleStats.remember(backup.data, LocalDate.now()) }
         storeRunning(backup.running.copy(session = backup.running.session?.copy(restEndsAt = null, restStartedAt = null)))
         tab(Screen.Training)
         message = Message("Alles übernommen", "Rückgängig") {

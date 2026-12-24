@@ -236,6 +236,9 @@ data class Settings(
     val coach: CoachLevel = CoachLevel.NORMAL,
     /** Hinweis auf fehlende Rechte in Health Connect weggetippt. */
     val accessHintOff: Boolean = false,
+    val statSpan: StatSpan = StatSpan.MONATE,
+    /** Karten der Statistik in ihrer Reihenfolge. Null, solange nichts geändert ist: Dann gelten die Startkarten. */
+    val statCards: List<StatCard>? = null,
     val hiitRounds: Int = 8,
     val hiitWork: Int = 40,
     val hiitRest: Int = 20,
@@ -257,6 +260,7 @@ data class AppData(
     val places: List<Place> = Place.defaults,
     val today: Today? = null,
     val coach: CoachMemory = CoachMemory(),
+    val cycles: List<Cycle> = emptyList(),
 ) {
     val standardPlan: Plan? get() = plans.firstOrNull { it.id == standardPlanId } ?: plans.firstOrNull()
     val bodyKg: Double? get() = measurements.filter { it.kg != null }.maxByOrNull { it.at }?.kg
@@ -406,6 +410,6 @@ data class Backup(
 ) {
     companion object {
         const val APP = "gainsferatu"
-        const val VERSION = 6
+        const val VERSION = 7
     }
 }

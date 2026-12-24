@@ -151,6 +151,14 @@ fun App(vm: AppViewModel, activity: ComponentActivity) {
                             }
                         }
                         Screen.Statistics -> StatisticsScreen(vm)
+                        is Screen.StatExercise -> StatExerciseScreen(vm, screen)
+                        Screen.StatMuscles -> StatMusclesScreen(vm)
+                        is Screen.StatMuscle -> StatMuscleScreen(vm, screen.muscle)
+                        Screen.Cycles -> CyclesScreen(vm)
+                        Screen.Bests -> BestsScreen(vm)
+                        Screen.NextWeek -> NextWeekScreen(vm)
+                        Screen.CardNew -> CardNewScreen(vm)
+                        Screen.CardOrder -> CardOrderScreen(vm)
                         Screen.Body -> BodyScreen(vm, connect)
                         Screen.Energy -> EnergyScreen(vm)
                         Screen.Steps -> StepsScreen(vm)
