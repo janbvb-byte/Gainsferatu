@@ -15,6 +15,9 @@ import de.gainsferatu.app.data.ActiveSet
 import de.gainsferatu.app.data.AppData
 import de.gainsferatu.app.data.Backup
 import de.gainsferatu.app.data.BackupCodec
+import de.gainsferatu.app.data.Band
+import de.gainsferatu.app.data.CoachEvent
+import de.gainsferatu.app.data.CoachLevel
 import de.gainsferatu.app.data.Equipment
 import de.gainsferatu.app.data.Exercise
 import de.gainsferatu.app.data.HiitRun
@@ -24,7 +27,10 @@ import de.gainsferatu.app.data.Measurement
 import de.gainsferatu.app.data.Plan
 import de.gainsferatu.app.data.PlanDay
 import de.gainsferatu.app.data.PlanItem
+import de.gainsferatu.app.data.Place
 import de.gainsferatu.app.data.Running
+import de.gainsferatu.app.data.Say
+import de.gainsferatu.app.data.SayKind
 import de.gainsferatu.app.data.Session
 import de.gainsferatu.app.data.SessionKind
 import de.gainsferatu.app.data.SetKind
@@ -32,9 +38,13 @@ import de.gainsferatu.app.data.SetState
 import de.gainsferatu.app.data.Settings
 import de.gainsferatu.app.data.StarterPlans
 import de.gainsferatu.app.data.Store
+import de.gainsferatu.app.data.Today
 import de.gainsferatu.app.data.newId
+import de.gainsferatu.app.data.possibleWith
 import de.gainsferatu.app.domain.Advice
 import de.gainsferatu.app.domain.AlphaProgression
+import de.gainsferatu.app.domain.Alternatives
+import de.gainsferatu.app.domain.Coach
 import de.gainsferatu.app.domain.ExerciseMatcher
 import de.gainsferatu.app.domain.HealthMerge
 import de.gainsferatu.app.domain.Match
@@ -42,6 +52,7 @@ import de.gainsferatu.app.domain.PlanImport
 import de.gainsferatu.app.domain.PlanImportException
 import de.gainsferatu.app.domain.RawItem
 import de.gainsferatu.app.domain.Rules
+import de.gainsferatu.app.domain.Spoken
 import de.gainsferatu.app.domain.WeekAdvice
 import de.gainsferatu.app.health.HealthConnect
 import de.gainsferatu.app.health.HealthGateway
@@ -198,10 +209,67 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---- Trainingsort ----
+
+    /** Der heutige Ort, falls er vom Plan abweicht. Er gilt nur an diesem Kalendertag. */
+    fun todayAway(plan: Plan, day: PlanDay): Today? =
+        data.today?.takeIf { it.day == LocalDate.now().toEpochDay() && it.place.id != data.planPlace(plan, day).id }
+
+    fun trainAt(plan: Plan, day: PlanDay, place: Place) = update {
+        it.copy(today = if (place.id == it.planPlace(plan, day).id) null else Today(LocalDate.now().toEpochDay(), place))
+    }
+
+    /** Wählt für heute einen anderen Ersatz. [Today.SKIP] lässt die Übung aus. */
+    fun swapToday(planItemId: String, exerciseId: String) = update { d ->
+        d.copy(today = d.today?.let { it.copy(swaps = it.swaps + (planItemId to exerciseId)) })
+    }
+
+    fun savePlace(place: Place) = update { d ->
+        d.copy(
+            places = if (d.places.any { it.id == place.id }) d.places.map { if (it.id == place.id) place else it } else d.places + place,
+            today = d.today?.let { if (it.place.id == place.id) it.copy(place = place, swaps = emptyMap()) else it },
+        )
+    }
+
+    /** Pläne an einem gelöschten Ort finden wieder im Studio statt. */
+    fun deletePlace(id: String) {
+        val before = data
+        update { d ->
+            d.copy(
+                places = d.places.filter { it.id != id },
+                today = d.today?.takeIf { it.place.id != id },
+                plans = d.plans.map { p ->
+                    p.copy(
+                        placeId = if (p.placeId == id) Place.STUDIO else p.placeId,
+                        days = p.days.map { if (it.placeId == id) it.copy(placeId = null) else it },
+                    )
+                },
+            )
+        }
+        message = Message("Ort gelöscht", "Rückgängig") { update { it.copy(places = before.places, today = before.today, plans = before.plans) } }
+    }
+
     // ---- Vor der Einheit ----
 
-    /** Vorschau eines Trainingstags, so wie er starten würde. */
-    fun buildItems(day: PlanDay, deload: Boolean): List<ActiveItem> = day.items.map { buildItem(it, deload) }
+    /** Vorschau eines Trainingstags, so wie er starten würde. Woanders ist getauscht, was dort nicht geht. */
+    fun buildItems(day: PlanDay, deload: Boolean, away: Today? = null): List<ActiveItem> {
+        if (away == null) return day.items.map { buildItem(it, deload) }
+        val gear = away.place.gear
+        val taken = day.items.map { it.exerciseId }.toMutableSet()
+        taken += away.swaps.values
+        return day.items.map { item ->
+            val exercise = data.exercise(item.exerciseId)
+            val chosen = away.swaps[item.id]
+            if (chosen == null && exercise.possibleWith(gear)) return@map buildItem(item, deload)
+            val other = when (chosen) {
+                null -> Alternatives.find(data, exercise, gear, taken).firstOrNull()
+                Today.SKIP -> null
+                else -> data.exercise(chosen)
+            } ?: return@map buildItem(item, deload).copy(impossible = true)
+            taken += other.id
+            buildItem(Alternatives.adapt(item, exercise, other), deload).copy(insteadOf = exercise.id)
+        }
+    }
 
     private fun buildItem(item: PlanItem, deload: Boolean): ActiveItem {
         val count = if (deload) Rules.deloadSets(item.sets, data.settings) else item.sets
@@ -237,10 +305,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 rpe = previous?.rpe ?: 8,
                 source = if (previous == null) FIRST_TIME else AS_BEFORE,
                 restSec = restSec,
+                band = if (exercise.equipment == Equipment.BAND) previous?.band ?: Band.MITTEL else null,
             )
         }
         if (deload) {
             return ActiveSet(
+                band = last.band,
                 kg = Rules.deloadKg(last.kg, data.settings),
                 reps = last.reps.coerceIn(repMin, repMax),
                 rpe = 6,
@@ -248,9 +318,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 restSec = restSec,
             )
         }
+        // Ältere Einträge eigener Bandübungen haben Kilogramm statt einer Stärke.
+        val band = last.band ?: if (exercise.equipment == Equipment.BAND && last.kg <= 0) Band.MITTEL else null
         val tip = Rules.suggest(exercise, repMin, repMax, index, past, data.settings)
         if (useTip && tip != null) {
-            return ActiveSet(kg = tip.kg, reps = tip.reps, source = ADOPTED, restSec = restSec)
+            return ActiveSet(kg = tip.kg, reps = tip.reps, source = ADOPTED, restSec = restSec, band = tip.band ?: band)
         }
         return ActiveSet(
             kg = last.kg,
@@ -261,6 +333,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             tipReps = tip?.reps,
             tipReason = tip?.reason.orEmpty(),
             restSec = restSec,
+            band = band,
+            tipBand = tip?.let { it.band ?: band },
         )
     }
 
@@ -273,6 +347,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun start(plan: Plan, day: PlanDay, deload: Boolean, recovery: Int?) {
         if (running.session != null) return
         if (plan.cycleStart == null) setWeek(plan, 0)
+        val away = todayAway(plan, day)
+        val items = buildItems(day, deload, away).map { a ->
+            if (a.impossible) a.copy(sets = a.sets.map { it.copy(state = SetState.AUSGELASSEN) }) else a
+        }
         storeRunning(
             running.copy(
                 session = ActiveSession(
@@ -282,10 +360,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     startedAt = now(),
                     deload = deload,
                     recovery = recovery,
-                    items = buildItems(day, deload),
+                    items = items,
+                    current = items.indexOfFirst { !it.impossible }.coerceAtLeast(0),
+                    place = away?.place,
                 ),
             ),
         )
+        consider()
         open(Screen.Workout)
     }
 
@@ -305,7 +386,97 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun item(index: Int, change: (ActiveItem) -> ActiveItem) =
         session { s -> s.copy(items = s.items.mapIndexed { i, it -> if (i == index) change(it) else it }) }
 
-    fun select(index: Int) = session { it.copy(current = index.coerceIn(it.items.indices)) }
+    fun select(index: Int) {
+        session { it.copy(current = index.coerceIn(it.items.indices)) }
+        consider()
+    }
+
+    // ---- Gainsferatu ----
+
+    /** Vor dem ersten Satz einer Übung kann ein Vorschlag kommen. Was für eine andere Übung galt, ist dann vorbei. */
+    private fun consider() {
+        val s = running.session ?: return
+        val item = s.items.getOrNull(s.current) ?: return
+        if (s.say != null && s.say.itemId == item.id) return
+        // Im Supersatz geht es sofort beim Partner weiter, Lob und Hilfe bleiben dabei stehen.
+        if (s.say?.kind?.proposal == false && s.supersetOf(s.current).any { s.items[it].id == s.say.itemId }) return
+        if (s.say != null) session { it.copy(say = null) }
+        speak(Coach.beforeExercise(data, running.session ?: return, s.current, now()))
+    }
+
+    private fun speak(spoken: Spoken?) {
+        val say = spoken?.say
+        session { it.copy(say = say, proposals = it.proposals + if (say?.kind?.proposal == true) 1 else 0) }
+        if (say == null) return
+        // Schon das Zeigen zählt. So kommt derselbe Vorschlag nicht bei jedem Training wieder.
+        val event = if (say.kind.proposal) listOf(CoachEvent(say.kind, say.exerciseId, now())) else emptyList()
+        update { it.copy(coach = spoken.memory.copy(events = (spoken.memory.events + event).takeLast(EVENTS))) }
+    }
+
+    /** Antwort auf die Blase. */
+    fun answer(accept: Boolean) {
+        val s = running.session ?: return
+        val say = s.say ?: return
+        session { it.copy(say = null) }
+        if (say.kind.proposal) {
+            update { d ->
+                val at = d.coach.events.indexOfLast { it.kind == say.kind && it.exerciseId == say.exerciseId }
+                d.copy(coach = d.coach.copy(events = d.coach.events.mapIndexed { i, e -> if (i == at) e.copy(accepted = accept) else e }))
+            }
+        }
+        val index = s.items.indexOfFirst { it.id == say.itemId }
+        if (!accept || index < 0) return
+        when (say.kind) {
+            SayKind.HILFE, SayKind.MEHR -> nextWith(index, say.kg ?: return)
+            SayKind.ZUSATZSATZ -> addExtraSet(index, say)
+            SayKind.ZUSATZUEBUNG -> addExtraExercise(index, say)
+            SayKind.ALTERNATIVE -> say.otherId?.let(::replaceExercise)
+            SayKind.SUPERSATZ -> connect(index, say.partnerItemId ?: return)
+            else -> Unit
+        }
+    }
+
+    private fun nextWith(index: Int, kg: Double) = item(index) { a ->
+        val open = a.openIndex
+        a.copy(sets = a.sets.mapIndexed { i, set -> if (i == open) set.copy(kg = kg, source = ADOPTED, tipKg = null, tipReps = null) else set })
+    }
+
+    private fun addExtraSet(index: Int, say: Say) = item(index) { a ->
+        a.copy(
+            sets = a.sets + ActiveSet(
+                kg = say.kg ?: 0.0, reps = say.reps ?: 8, kind = SetKind.ZUSATZ, source = ADOPTED, restSec = a.restSec, band = say.band, hint = say.hint,
+            ),
+        )
+    }
+
+    private fun addExtraExercise(index: Int, say: Say) {
+        val id = say.otherId ?: return
+        val reps = say.reps ?: 12
+        val step = data.settings.roundTo
+        val set = newSet(id, reps, reps, EXTRA_REST, 0, false, null).let {
+            val known = it.source != FIRST_TIME
+            it.copy(
+                kg = if (known) Rules.round(it.kg * 0.8, step) else it.kg, reps = reps, rpe = 7, kind = SetKind.ZUSATZ,
+                hint = say.hint, tipKg = null, tipReps = null, tipBand = null,
+            )
+        }
+        val new = ActiveItem(exerciseId = id, repMin = reps, repMax = reps, restSec = EXTRA_REST, sets = listOf(set))
+        session { it.copy(items = it.items.take(index + 1) + new + it.items.drop(index + 1), current = index + 1) }
+    }
+
+    /** Holt den Partner direkt hinter die Übung und verbindet beide. */
+    private fun connect(index: Int, partnerId: String) = session { s ->
+        val partner = s.items.firstOrNull { it.id == partnerId } ?: return@session s
+        val rest = s.items.filter { it.id != partnerId }
+        s.copy(items = rest.take(index) + rest[index].copy(superset = true) + partner.copy(superset = false) + rest.drop(index + 1))
+    }
+
+    fun moreRest() {
+        session { it.copy(say = null) }
+        changeRest(30)
+    }
+
+    fun setCoach(level: CoachLevel) = settings { it.copy(coach = level) }
 
     fun editSet(itemIndex: Int, setIndex: Int, change: (ActiveSet) -> ActiveSet) = item(itemIndex) {
         it.copy(sets = it.sets.mapIndexed { i, set -> if (i == setIndex) change(set) else set })
@@ -326,13 +497,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         // Ohne Verlauf übernimmt der nächste Satz, was gerade geschafft wurde.
                         i == open + 1 && set.state == SetState.OFFEN && state == SetState.FERTIG && done.kind == SetKind.ARBEIT &&
                             (set.source == FIRST_TIME || set.source == AS_BEFORE) ->
-                            set.copy(kg = done.kg, reps = done.reps, rpe = done.rpe, source = AS_BEFORE)
+                            set.copy(kg = done.kg, reps = done.reps, rpe = done.rpe, band = done.band, source = AS_BEFORE)
                         else -> set
                     }
                 },
             )
         }
+        session { it.copy(say = null) }
         if (state == SetState.AUSGELASSEN) return
+        speak(Coach.afterSet(data, running.session ?: return, index, open, now()))
         val partner = running.session?.nextInSuperset()
         when {
             nextOpen() == null -> stopRest()
@@ -349,6 +522,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun reopenSet(setIndex: Int) {
         val s = running.session ?: return
         editSet(s.current, setIndex) { it.copy(state = SetState.OFFEN, doneAt = null, source = "Zum Ändern geöffnet") }
+        session { it.copy(say = null) }
         stopRest()
     }
 
@@ -462,7 +636,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val (i, j) = nextOpen() ?: return ""
         val a = s.items[i]
         val exercise = data.exercise(a.exerciseId)
-        return "${exercise.name}, ${a.setLabel(j)}: ${setText(exercise, a.sets[j].kg, a.sets[j].reps)}"
+        return "${exercise.name}, ${a.setLabel(j)}: ${setText(exercise, a.sets[j].kg, a.sets[j].reps, a.sets[j].band)}"
     }
 
     private fun startRest(seconds: Int) {
@@ -498,7 +672,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val partner = s.nextInSuperset()
         when {
             partner != null -> select(partner)
-            s.items.getOrNull(s.current)?.done == true -> nextItem()?.let(::select)
+            // Ein offener Vorschlag bleibt stehen, bis er beantwortet ist oder die nächste Übung gewählt wird.
+            s.items.getOrNull(s.current)?.done == true && s.say?.kind?.proposal != true -> nextItem()?.let(::select)
+            s.say?.kind?.proposal != true -> session { it.copy(say = null) }
         }
     }
 
@@ -545,7 +721,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 repMin = a.repMin,
                 repMax = a.repMax,
                 maxAttempt = a.maxGoal != null,
-                sets = sets.map { LoggedSet(it.kg, it.reps, it.rpe, it.kind, failed = it.state == SetState.FEHLVERSUCH) },
+                sets = sets.map { LoggedSet(it.kg, it.reps, it.rpe, it.kind, failed = it.state == SetState.FEHLVERSUCH, band = it.band) },
                 note = a.note,
             )
         }
@@ -570,6 +746,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         update { d ->
             d.copy(
                 sessions = d.sessions + session,
+                today = null,
                 plans = d.plans.map { p ->
                     val index = p.days.indexOfFirst { it.id == s.dayId }
                     if (p.id != s.planId || index < 0) return@map p
@@ -609,22 +786,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Der Trainingstag, wie er nach den Änderungen dieser Einheit aussähe, oder null ohne Änderung. */
     private fun changedDay(s: ActiveSession): PlanDay? {
-        if (s.deload) return null
+        // Woanders ist alles nur für heute getauscht.
+        if (s.deload || s.place != null) return null
         val day = data.plans.firstOrNull { it.id == s.planId }?.days?.firstOrNull { it.id == s.dayId }
             ?.let { d -> d.copy(items = d.items.map { it.copy(useTip = false) }) } ?: return null
-        val items = s.items.mapNotNull { a ->
-            if (a.replaced) return@mapNotNull null
+        val items = s.items.mapIndexedNotNull { i, a ->
+            if (a.replaced) return@mapIndexedNotNull null
             val planned = day.items.firstOrNull { it.id == a.planItemId }
-            if (a.maxGoal != null) return@mapNotNull planned
+            if (a.maxGoal != null) return@mapIndexedNotNull planned
             val count = a.movedSets + a.sets.count { it.kind == SetKind.ARBEIT && it.state != SetState.AUSGELASSEN }
             when {
                 count == 0 -> null
-                planned != null -> planned.copy(exerciseId = a.exerciseId, sets = count, repMin = a.repMin, repMax = a.repMax)
+                planned != null -> planned.copy(exerciseId = a.exerciseId, superset = if (joined(a, s.items.getOrNull(i + 1))) true else planned.superset && a.superset, sets = count, repMin = a.repMin, repMax = a.repMax)
                 else -> PlanItem(exerciseId = a.exerciseId, sets = count, repMin = a.repMin, repMax = a.repMax, restSec = a.restSec)
             }
         }
         return if (items.isEmpty() || items == day.items) null else day.copy(items = items)
     }
+
+    /** Heute neu als Supersatz verbunden und beide Übungen trainiert. */
+    private fun joined(a: ActiveItem, next: ActiveItem?) =
+        a.superset && next != null && next.sets.any { it.kind == SetKind.ARBEIT && it.state == SetState.FERTIG }
 
     fun applyDay(day: PlanDay) = update { d ->
         d.copy(plans = d.plans.map { p -> p.copy(days = p.days.map { if (it.id == day.id) day else it }) })
@@ -891,6 +1073,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         var download: (String) -> String = AlphaProgression::download
 
         const val WARMUP_REST = 60
+        private const val EXTRA_REST = 60
+        private const val EVENTS = 300
         const val HIIT_LEAD_MS = 5_000L
         const val FIRST_TIME = "Zum ersten Mal"
         const val ADOPTED = "Empfehlung übernommen"

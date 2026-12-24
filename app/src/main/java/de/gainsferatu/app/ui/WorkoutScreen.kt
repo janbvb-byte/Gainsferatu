@@ -60,8 +60,10 @@ import de.gainsferatu.app.data.repRange
 import de.gainsferatu.app.data.ActiveItem
 import de.gainsferatu.app.data.ActiveSession
 import de.gainsferatu.app.data.ActiveSet
+import de.gainsferatu.app.data.Band
 import de.gainsferatu.app.data.Exercise
 import de.gainsferatu.app.data.LoggedExercise
+import de.gainsferatu.app.data.SayKind
 import de.gainsferatu.app.data.SetKind
 import de.gainsferatu.app.data.SetState
 import de.gainsferatu.app.domain.Past
@@ -74,6 +76,7 @@ fun restSeconds(endsAt: Long, now: Long): Long = (endsAt - now).let { if (it > 0
 fun WorkoutScreen(vm: AppViewModel) {
     val s = vm.running.session ?: return
     val item = s.items.getOrNull(s.current)
+    val say = visibleSay(s)
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
         TopBar(vm, s)
         key(item?.id) {
@@ -84,11 +87,18 @@ fun WorkoutScreen(vm: AppViewModel) {
                 } else {
                     val exercise = vm.data.exercise(item.exerciseId)
                     ExerciseHead(vm, s, item, exercise)
-                    Sets(vm, s, item, exercise)
+                    // Tausch und Supersatz stehen vor dem ersten Satz, ein Zusatzsatz unter dem letzten.
+                    val before = say?.kind == SayKind.ALTERNATIVE || say?.kind == SayKind.SUPERSATZ
+                    if (say != null && before) CoachBubble(vm, say, false)
+                    Sets(vm, s, item, exercise, quiet = say != null)
+                    if (say != null && say.kind.proposal && !before) CoachBubble(vm, say, false)
                 }
             }
         }
-        if (item != null) Actions(vm, s, item)
+        if (item != null) {
+            if (say != null && !say.kind.proposal) Box(Modifier.padding(top = 12.dp)) { CoachBubble(vm, say, s.restEndsAt != null) }
+            Actions(vm, s, item)
+        }
     }
 }
 
@@ -253,7 +263,7 @@ private fun ExerciseMenu(vm: AppViewModel) {
         }
         when {
             !normal && item.untouched -> MenuRow(Icons.TROPHY, "Doch normal trainieren") { close { vm.undoMax(s.current) } }
-            normal && item.untouched && !exercise.timed ->
+            normal && item.untouched && !exercise.timed && item.sets.none { it.band != null } ->
                 MenuRow(Icons.TROPHY, "Max-Versuch", if (s.deload) C.Leise else C.Bernstein) {
                     if (s.deload) {
                         vm.sheet = {
@@ -291,7 +301,7 @@ private fun NoteSheet(vm: AppViewModel, item: ActiveItem) {
 }
 
 @Composable
-private fun Sets(vm: AppViewModel, s: ActiveSession, item: ActiveItem, exercise: Exercise) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+private fun Sets(vm: AppViewModel, s: ActiveSession, item: ActiveItem, exercise: Exercise, quiet: Boolean) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
     val open = item.openIndex
     val failed = item.sets.any { it.state == SetState.FEHLVERSUCH }
     if (failed && !item.done) {
@@ -301,7 +311,7 @@ private fun Sets(vm: AppViewModel, s: ActiveSession, item: ActiveItem, exercise:
         }
     }
     val last = remember(vm.data, item.exerciseId) { Rules.normalPast(vm.data, item.exerciseId).firstOrNull()?.log?.workSets }
-    val columns = SetColumns(exercise, item.sets.any { it.kg > 0 })
+    val columns = SetColumns(exercise, item.sets.any { it.kg > 0 }, item.sets.any { it.band != null })
     Column {
         if (open != 0) SetHeader(columns, Modifier.padding(horizontal = 20.dp), check = true)
         item.sets.forEachIndexed { i, set -> if (open < 0 || i < open) SetRow(i, item, set, columns) { vm.reopenSet(i) } }
@@ -313,19 +323,20 @@ private fun Sets(vm: AppViewModel, s: ActiveSession, item: ActiveItem, exercise:
         val set = item.sets[open]
         val before = if (set.kind == SetKind.ARBEIT && !s.deload) last?.getOrNull(item.setNumber(open) - 1) else null
         Box(Modifier.bringIntoViewRequester(view)) {
-            CurrentSet(vm, s.current, open, item, set, exercise, before?.let(Rules::oneRepMax))
+            CurrentSet(vm, s.current, open, item, set, exercise, before?.let(Rules::oneRepMax), quiet)
         }
         Column { item.sets.forEachIndexed { i, next -> if (i > open) SetRow(i, item, next, columns) { vm.reopenSet(i) } } }
     }
 }
 
 /** Welche Spalten eine Satztabelle hat. Ohne Gewicht und bei Zeitübungen gibt es kein 1RM. */
-class SetColumns(exercise: Exercise, val weight: Boolean) {
+class SetColumns(exercise: Exercise, val weight: Boolean, private val band: Boolean = false) {
     val max = weight && !exercise.timed
-    val labels = listOfNotNull(if (weight) "kg" else null, exercise.repUnit, if (max) "1RM" else null, "RPE")
+    val labels = listOfNotNull(if (band) "Band" else null, if (weight) "kg" else null, exercise.repUnit, if (max) "1RM" else null, "RPE")
     private val plus = exercise.bodyweight
 
-    fun cells(kg: Double, reps: String, max: Double?, rpe: String, warmup: Boolean) = listOfNotNull(
+    fun cells(kg: Double, reps: String, max: Double?, rpe: String, warmup: Boolean, strength: Band? = null) = listOfNotNull(
+        if (band) strength?.label ?: "–" else null,
         if (!weight) null else if (kg <= 0) "–" else if (plus) "+${kgText(kg)}" else kgText(kg),
         reps,
         if (!this.max) null else if (warmup) "" else max?.let(::oneDigit) ?: "–",
@@ -361,6 +372,7 @@ private fun SetRow(index: Int, item: ActiveItem, set: ActiveSet, columns: SetCol
             SetKind.ARBEIT -> "$number"
             SetKind.AUFWAERMEN -> "A$number"
             SetKind.VERSUCH -> "V$number"
+            SetKind.ZUSATZ -> "+"
         }
         if (set.state == SetState.AUSGELASSEN) {
             Num(label, Modifier.width(36.dp), 20.sp, C.Leise)
@@ -369,7 +381,7 @@ private fun SetRow(index: Int, item: ActiveItem, set: ActiveSet, columns: SetCol
             val failed = set.state == SetState.FEHLVERSUCH
             val cells = columns.cells(
                 set.kg, if (failed) "Fehlv." else "${set.reps}", if (failed) null else Rules.oneRepMax(set.kg, set.reps),
-                if (set.state == SetState.FERTIG && set.kind == SetKind.ARBEIT) "${set.rpe}" else "", set.kind == SetKind.AUFWAERMEN,
+                if (set.state == SetState.FERTIG && set.kind == SetKind.ARBEIT) "${set.rpe}" else "", set.kind == SetKind.AUFWAERMEN, set.band,
             )
             SetCells(label, cells, if (set.state == SetState.FERTIG) C.Text else C.Leise)
         }
@@ -378,7 +390,7 @@ private fun SetRow(index: Int, item: ActiveItem, set: ActiveSet, columns: SetCol
 }
 
 @Composable
-private fun CurrentSet(vm: AppViewModel, itemIndex: Int, index: Int, item: ActiveItem, set: ActiveSet, exercise: Exercise, before: Double?) {
+private fun CurrentSet(vm: AppViewModel, itemIndex: Int, index: Int, item: ActiveItem, set: ActiveSet, exercise: Exercise, before: Double?, quiet: Boolean) {
     val step = vm.data.settings.incUpper.coerceAtLeast(0.25)
     fun edit(change: (ActiveSet) -> ActiveSet) =
         vm.editSet(itemIndex, index) { change(it).copy(source = if (it.kind == SetKind.ARBEIT) "Angepasst" else it.source) }
@@ -400,7 +412,16 @@ private fun CurrentSet(vm: AppViewModel, itemIndex: Int, index: Int, item: Activ
         }
         Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
             val weight = if (exercise.bodyweight) "Zusatzgewicht" else "Gewicht"
-            Stepper(
+            val band = set.band
+            if (band != null) {
+                fun change(by: Int) = edit { it.copy(band = Band.entries[(band.ordinal + by).coerceIn(Band.entries.indices)]) }
+                Stepper(
+                    band.label, "", "Bandstärke", Modifier.weight(1f), 34.sp,
+                    onMinus = { change(-1) },
+                    onPlus = { change(1) },
+                    onType = { edit { it.copy(band = Band.entries[(band.ordinal + 1) % Band.entries.size]) } },
+                )
+            } else Stepper(
                 kgText(set.kg), "kg", weight, Modifier.weight(1f),
                 onMinus = { edit { it.copy(kg = (it.kg - step).coerceAtLeast(0.0)) } },
                 onPlus = { edit { it.copy(kg = it.kg + step) } },
@@ -431,13 +452,14 @@ private fun CurrentSet(vm: AppViewModel, itemIndex: Int, index: Int, item: Activ
         }
         val kg = set.tipKg
         val reps = set.tipReps
-        if (kg != null && reps != null && (kg != set.kg || reps != set.reps)) {
+        // Es redet immer nur einer: Neben Lob oder Vorschlag wartet der Gewichtstipp.
+        if (!quiet && kg != null && reps != null && (kg != set.kg || reps != set.reps || set.tipBand != set.band)) {
             Tip(grafWidth = 46.dp, horizontal = 0.dp, vertical = 0.dp) {
                 val max = if (exercise.timed) null else Rules.oneRepMax(kg, reps)
                 val stronger = if (max != null && before != null) Rules.strongerFrom(kg, reps, item.repMax, before) else null
                 val head = @Composable {
                     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp)) {
-                        Num("Heute " + setText(exercise, kg, reps).replace(' ', '\u00A0'), Modifier.weight(1f).alignByBaseline(), 19.sp, C.Nacht, FontWeight.SemiBold, maxLines = 2)
+                        Num("Heute " + setText(exercise, kg, reps, set.tipBand).replace(' ', '\u00A0'), Modifier.weight(1f).alignByBaseline(), 19.sp, C.Nacht, FontWeight.SemiBold, maxLines = 2)
                         if (max != null) {
                             Num("1RM", Modifier.alignByBaseline(), 14.sp, C.Nacht)
                             Num(oneDigit(max), Modifier.alignByBaseline(), 19.sp, C.Nacht, FontWeight.SemiBold)
@@ -447,7 +469,7 @@ private fun CurrentSet(vm: AppViewModel, itemIndex: Int, index: Int, item: Activ
                 val reason = @Composable { modifier: Modifier -> T(stronger?.let { "Ab $it Wdh. stärker" } ?: set.tipReason, modifier, 14.sp, C.Nacht) }
                 val take = @Composable { modifier: Modifier ->
                     SmallButton("Übernehmen", modifier, color = C.Nacht, height = 48.dp, padding = 8.dp, size = 13.sp, radius = 13.dp) {
-                        vm.editSet(itemIndex, index) { it.copy(kg = kg, reps = reps, source = "Vorschlag übernommen", tipKg = null, tipReps = null) }
+                        vm.editSet(itemIndex, index) { it.copy(kg = kg, reps = reps, band = it.tipBand, source = "Vorschlag übernommen", tipKg = null, tipReps = null) }
                     }
                 }
                 // Bei großer Schrift passt der Knopf nicht neben den Text.
@@ -470,6 +492,7 @@ private fun CurrentSet(vm: AppViewModel, itemIndex: Int, index: Int, item: Activ
                 }
             }
         }
+        if (set.hint.isNotEmpty()) T(set.hint, Modifier.fillMaxWidth(), 16.sp, C.Lachs, FontWeight.Medium, align = TextAlign.Center)
         if (set.kind == SetKind.VERSUCH && exercise.spotter) Tip("Hol dir jemanden zum Sichern.")
         if (set.kind == SetKind.ARBEIT) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -579,17 +602,18 @@ fun PastCard(past: Past, exercise: Exercise) = Card(gap = 8.dp) {
 /** Tabelle der Sätze. Aufwärmsätze tragen ein A statt einer Nummer. */
 @Composable
 fun SetTable(log: LoggedExercise, exercise: Exercise) = Column {
-    val columns = SetColumns(exercise, log.sets.any { it.kg > 0 })
+    val columns = SetColumns(exercise, log.sets.any { it.kg > 0 }, log.sets.any { it.band != null })
     if (log.sets.isNotEmpty()) SetHeader(columns)
     var number = 0
     log.sets.forEach { set ->
         val warmup = set.kind == SetKind.AUFWAERMEN
-        if (!warmup) number++
+        val extra = set.kind == SetKind.ZUSATZ
+        if (!warmup && !extra) number++
         Row(Modifier.fillMaxWidth().heightIn(min = 32.dp).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
             val rpe = if (set.kind == SetKind.ARBEIT) "${set.rpe}" else ""
             SetCells(
-                if (warmup) "A" else "$number",
-                columns.cells(set.kg, if (set.failed) "Fehlv." else "${set.reps}", Rules.oneRepMax(set), rpe, warmup),
+                if (warmup) "A" else if (extra) "+" else "$number",
+                columns.cells(set.kg, if (set.failed) "Fehlv." else "${set.reps}", Rules.oneRepMax(set), rpe, warmup, set.band),
                 if (set.failed || warmup) C.Leise else C.Text,
             )
         }

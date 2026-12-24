@@ -1,5 +1,6 @@
 package de.gainsferatu.app.ui
 
+import de.gainsferatu.app.data.Band
 import de.gainsferatu.app.data.Exercise
 import de.gainsferatu.app.domain.Rules
 import java.text.DecimalFormat
@@ -25,14 +26,16 @@ fun thousands(value: Number): String = DecimalFormat("#,##0", symbols).format(va
 
 fun parseNumber(text: String): Double? = text.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0 }
 
-/** Gewicht einer Übung. Ohne Gewicht heißt es bei Körpergewicht und Bändern "ohne Gewicht". */
-fun weightText(exercise: Exercise, kg: Double): String = when {
+/** Gewicht einer Übung, bei Bändern die Stärke. Ohne Gewicht heißt es bei Körpergewicht und Bändern "ohne Gewicht". */
+fun weightText(exercise: Exercise, kg: Double, band: Band? = null): String = when {
+    band != null -> band.label
     exercise.weightOptional && kg <= 0 -> "ohne Gewicht"
     exercise.bodyweight -> "+${kgText(kg)} kg"
     else -> "${kgText(kg)} kg"
 }
 
-fun setText(exercise: Exercise, kg: Double, reps: Int): String = when {
+fun setText(exercise: Exercise, kg: Double, reps: Int, band: Band? = null): String = when {
+    band != null -> "Band ${band.label} × $reps" + if (exercise.timed) " Sek." else ""
     exercise.weightOptional && kg <= 0 -> "$reps ${exercise.repUnit}"
     exercise.timed -> "${weightText(exercise, kg)}, $reps Sek."
     else -> "${weightText(exercise, kg)} × $reps"

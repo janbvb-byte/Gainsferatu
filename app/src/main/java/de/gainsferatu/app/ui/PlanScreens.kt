@@ -134,6 +134,11 @@ fun PlanEditScreen(vm: AppViewModel) {
         },
     ) {
         Field("Name", plan.name) { vm.draft = plan.copy(name = it) }
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Heading("Trainingsort")
+            val place = vm.data.planPlace(plan)
+            PlaceCard(place.name, place.gearText) { vm.sheet = { PlanPlaceSheet(vm, null) } }
+        }
         Card {
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Heading("Zyklus")
@@ -151,7 +156,7 @@ fun PlanEditScreen(vm: AppViewModel) {
             Heading("Trainingstage")
             if (plan.days.isNotEmpty()) {
                 Card(vertical = 8.dp) {
-                    plan.days.forEach { day -> DayRow(day) { vm.open(Screen.DayEdit(day.id)) } }
+                    plan.days.forEach { day -> DayRow(day, vm.data.places.firstOrNull { it.id == day.placeId && it.id != plan.placeId }?.name) { vm.open(Screen.DayEdit(day.id)) } }
                 }
             }
             SmallButton("Tag hinzufügen", Modifier.fillMaxWidth(), Icons.PLUS) {
@@ -164,16 +169,29 @@ fun PlanEditScreen(vm: AppViewModel) {
 }
 
 @Composable
-private fun DayRow(day: PlanDay, onClick: () -> Unit) = Row(
+private fun DayRow(day: PlanDay, place: String?, onClick: () -> Unit) = Row(
     Modifier.fillMaxWidth().heightIn(min = 68.dp).clickable(onClick = onClick),
     Arrangement.spacedBy(12.dp),
     Alignment.CenterVertically,
 ) {
     Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
         T(day.name, size = 17.sp, weight = FontWeight.SemiBold)
-        T("${count(day.items.size, "Übung", "Übungen")}, ${count(day.items.sumOf { it.sets }, "Satz", "Sätze")}", size = 14.sp, color = C.Leise)
+        T("${count(day.items.size, "Übung", "Übungen")}, ${count(day.items.sumOf { it.sets }, "Satz", "Sätze")}" + if (place != null) ", $place" else "", size = 14.sp, color = C.Leise)
     }
     LineIcon(Icons.NEXT, 20.dp, C.Leise)
+}
+
+/** Karte mit Stecknadel, öffnet die Wahl des Ortes. */
+@Composable
+private fun PlaceCard(name: String, text: String, onClick: () -> Unit) = Card(onClick = onClick, vertical = 16.dp) {
+    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+        LineIcon(Icons.PIN, 22.dp, C.Leise)
+        Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
+            T(name, size = 17.sp, weight = FontWeight.SemiBold)
+            T(text, size = 14.sp, color = C.Leise)
+        }
+        LineIcon(Icons.NEXT, 20.dp, C.Leise)
+    }
 }
 
 private fun <T> List<T>.moved(from: Int, by: Int): List<T> {
@@ -207,6 +225,9 @@ fun DayEditScreen(vm: AppViewModel, dayId: String) {
         bottom = { BigButton("Übung hinzufügen") { vm.open(Screen.Library(LibraryMode.TRAININGSTAG, dayId)) } },
     ) {
         Field("Name", day.name) { change(day.copy(name = it)) }
+        PlaceCard(vm.data.planPlace(plan, day).name, if (day.placeId == null) "Trainingsort wie der Plan" else "Trainingsort nur für diesen Tag") {
+            vm.sheet = { PlanPlaceSheet(vm, day) }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (index > 0) {
                 SmallButton("Früher", Modifier.weight(1f), Icons.UP, height = 48.dp, padding = 8.dp, size = 15.sp) { vm.draft = plan.copy(days = plan.days.moved(index, -1)) }

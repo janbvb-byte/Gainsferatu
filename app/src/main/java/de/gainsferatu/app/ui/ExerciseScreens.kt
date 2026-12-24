@@ -41,6 +41,8 @@ import de.gainsferatu.app.data.Exercise
 import de.gainsferatu.app.data.Muscle
 import de.gainsferatu.app.data.MuscleGroup
 import de.gainsferatu.app.data.SetKind
+import de.gainsferatu.app.domain.Alternatives
+import de.gainsferatu.app.domain.Coach
 import de.gainsferatu.app.domain.Past
 import de.gainsferatu.app.domain.Rules
 
@@ -58,13 +60,23 @@ fun LibraryScreen(vm: AppViewModel, screen: Screen.Library) {
     var search by remember { mutableStateOf("") }
     var filter by remember { mutableIntStateOf(if (screen.mode == LibraryMode.HIIT) 4 else 0) }
     val replacing = remember { vm.running.session?.let { it.items.getOrNull(it.current) }?.takeIf { screen.mode == LibraryMode.ERSETZEN }?.let { vm.data.exercise(it.exerciseId) } }
+    val fitting = remember(replacing) {
+        val s = vm.running.session
+        if (replacing == null || s == null) emptyList() else Alternatives.find(vm.data, replacing, Coach.gear(vm.data, s), s.items.map { it.exerciseId }.toSet()).map { it.id }
+    }
     var group by remember { mutableStateOf(replacing?.primary?.firstOrNull()?.group) }
     val all = remember(vm.data.customExercises) { vm.data.allExercises() }
     val found = all.filter { e ->
         val words = search.trim().split(' ').filter { it.isNotEmpty() }
         val text = (listOf(e.name, e.equipment.label) + (e.primary + e.secondary).flatMap { listOf(it.label, it.group.label) }).joinToString(" ")
         e.equipment in gear[filter].second && (group == null || e.primary.any { it.group == group }) && words.all { text.contains(it, true) } && e.id != replacing?.id
-    }.sortedByDescending { replacing != null && it.primary.firstOrNull() == replacing.primary.firstOrNull() }
+    }.sortedWith(
+        // Beim Ersetzen steht oben, was am besten passt und am heutigen Ort geht.
+        compareBy(
+            { e -> fitting.indexOf(e.id).let { if (it < 0) fitting.size else it } },
+            { if (replacing == null || it.primary.firstOrNull() == replacing.primary.firstOrNull()) 0 else 1 },
+        ),
+    )
     val hint = when (screen.mode) {
         LibraryMode.EINHEIT -> "Antippen fügt die Übung zum Training hinzu."
         LibraryMode.TRAININGSTAG -> "Antippen fügt die Übung zum Trainingstag hinzu."
@@ -208,7 +220,7 @@ private fun Legend(color: Color, label: String, muscles: List<Muscle>) = Row(Mod
 
 /** Wert einer Einheit für die Kurve. Ohne Gewicht zählt die beste Wiederholungszahl. */
 fun chartPoint(past: Past, max: Boolean, reps: Boolean): Point? {
-    val done = past.log.sets.filter { !it.failed && it.kind != SetKind.AUFWAERMEN }
+    val done = past.log.sets.filter { !it.failed && (it.kind == SetKind.ARBEIT || it.kind == SetKind.VERSUCH) }
     val value = when {
         reps -> done.maxOfOrNull { it.reps }?.toDouble()
         max -> Rules.bestMax(past.log)

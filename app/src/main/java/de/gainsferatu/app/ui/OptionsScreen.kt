@@ -2,8 +2,10 @@ package de.gainsferatu.app.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -36,6 +38,15 @@ fun OptionsScreen(vm: AppViewModel, onExport: () -> Unit, onSaveFile: () -> Unit
                 Heading("Trainingsplan importieren")
                 T("Aus Alpha Progression, einer CSV-Datei oder als Text. Deine anderen Pläne und dein Verlauf bleiben.", size = 15.sp, color = C.Leise)
                 SmallButton("Plan importieren", Modifier.fillMaxWidth(), Icons.IMPORT) { vm.openImport() }
+            }
+        }
+        Card(onClick = { vm.open(Screen.Coach) }) {
+            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
+                    Heading("Gainsferatu")
+                    T("Redet mit: ${s.coach.label}", size = 15.sp, color = C.Leise)
+                }
+                LineIcon(Icons.NEXT, 20.dp, C.Leise)
             }
         }
         Card(gap = 12.dp) {

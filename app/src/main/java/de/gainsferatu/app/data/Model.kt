@@ -93,6 +93,8 @@ data class PlanDay(
     val id: String = newId(),
     val name: String,
     val items: List<PlanItem> = emptyList(),
+    /** Nur gesetzt, wenn dieser Tag woanders stattfindet als der übrige Plan. */
+    val placeId: String? = null,
 )
 
 @Serializable
@@ -101,6 +103,8 @@ data class Plan(
     val name: String,
     val loadWeeks: Int = 4,
     val days: List<PlanDay> = emptyList(),
+    /** Wo der Plan normalerweise stattfindet. */
+    val placeId: String = Place.STUDIO,
     val nextDay: Int = 0,
     /** Montag der ersten Zykluswoche als Epoch-Tag. Leer, bis mit dem Plan trainiert wird. */
     val cycleStart: Long? = null,
@@ -116,7 +120,17 @@ enum class Source(val label: String) {
     HEALTH("Health Connect"),
 }
 
-enum class SetKind { ARBEIT, AUFWAERMEN, VERSUCH }
+enum class SetKind {
+    ARBEIT,
+    AUFWAERMEN,
+    VERSUCH,
+
+    /** Vorschlag von Gainsferatu nach dem letzten Satz. Zählt zum Wochenvolumen, aber nicht für Bestwerte und Steigerung. */
+    ZUSATZ,
+}
+
+/** Bandstärke statt Kilogramm. */
+enum class Band(val label: String) { LEICHT("leicht"), MITTEL("mittel"), SCHWER("schwer") }
 
 enum class SetState { OFFEN, FERTIG, AUSGELASSEN, FEHLVERSUCH }
 
@@ -127,6 +141,7 @@ data class LoggedSet(
     val rpe: Int,
     val kind: SetKind = SetKind.ARBEIT,
     val failed: Boolean = false,
+    val band: Band? = null,
 )
 
 @Serializable
@@ -196,6 +211,7 @@ data class Settings(
     val mailButton: Boolean = true,
     /** Senkrechte Position des E-Mail-Knopfs, 0 oben bis 1 unten. */
     val mailButtonPos: Float = 0.24f,
+    val coach: CoachLevel = CoachLevel.NORMAL,
     val hiitRounds: Int = 8,
     val hiitWork: Int = 40,
     val hiitRest: Int = 20,
@@ -214,6 +230,9 @@ data class AppData(
     val days: List<DayStat> = emptyList(),
     /** Gelöschte Einträge aus Health Connect. Sie kommen beim nächsten Abgleich nicht wieder. */
     val ignoredImports: Set<String> = emptySet(),
+    val places: List<Place> = Place.defaults,
+    val today: Today? = null,
+    val coach: CoachMemory = CoachMemory(),
 ) {
     val standardPlan: Plan? get() = plans.firstOrNull { it.id == standardPlanId } ?: plans.firstOrNull()
     val bodyKg: Double? get() = measurements.filter { it.kg != null }.maxByOrNull { it.at }?.kg
@@ -222,6 +241,10 @@ data class AppData(
         customExercises.firstOrNull { it.id == id }
             ?: Catalog.byId[id]
             ?: Exercise(id, "Unbekannte Übung", Equipment.GERAET, listOf(Muscle.BRUST))
+
+    /** Der Ort, an dem ein Trainingstag laut Plan stattfindet. */
+    fun planPlace(plan: Plan, day: PlanDay? = null): Place =
+        places.firstOrNull { it.id == day?.placeId } ?: places.firstOrNull { it.id == plan.placeId } ?: Place.defaults.first()
 
     fun allExercises(): List<Exercise> = (customExercises + Catalog.all).sortedBy { it.name.lowercase() }
 }
@@ -240,6 +263,10 @@ data class ActiveSet(
     val tipReason: String = "",
     val restSec: Int,
     val doneAt: Long? = null,
+    val band: Band? = null,
+    val tipBand: Band? = null,
+    /** Worauf es bei einem Zusatzsatz ankommt. */
+    val hint: String = "",
 )
 
 @Serializable
@@ -260,6 +287,10 @@ data class ActiveItem(
     val replaced: Boolean = false,
     /** Arbeitssätze, die vor dem Ersetzen schon mit der alten Übung geschafft waren. */
     val movedSets: Int = 0,
+    /** Übung aus dem Plan, die am heutigen Ort nicht geht. */
+    val insteadOf: String? = null,
+    /** Geht am heutigen Ort nicht, und es gibt keinen passenden Ersatz. */
+    val impossible: Boolean = false,
 ) {
     val openIndex: Int get() = sets.indexOfFirst { it.state == SetState.OFFEN }
     val done: Boolean get() = openIndex < 0
@@ -274,6 +305,7 @@ data class ActiveItem(
         SetKind.ARBEIT -> "Satz ${setNumber(index)}"
         SetKind.AUFWAERMEN -> "Aufw. ${setNumber(index)}"
         SetKind.VERSUCH -> "Versuch ${setNumber(index)}"
+        SetKind.ZUSATZ -> "Zusatzsatz"
     }
 }
 
@@ -292,6 +324,11 @@ data class ActiveSession(
     val pausedTotal: Long = 0,
     val restEndsAt: Long? = null,
     val restStartedAt: Long? = null,
+    /** Nur gesetzt, wenn diese Einheit nicht am Ort des Plans stattfindet. */
+    val place: Place? = null,
+    val say: Say? = null,
+    /** Vorschläge, die Gainsferatu in dieser Einheit schon gemacht hat. */
+    val proposals: Int = 0,
 ) {
     fun elapsedMs(now: Long): Long = ((pausedAt ?: now) - startedAt - pausedTotal).coerceAtLeast(0)
 
@@ -345,6 +382,6 @@ data class Backup(
 ) {
     companion object {
         const val APP = "gainsferatu"
-        const val VERSION = 3
+        const val VERSION = 4
     }
 }

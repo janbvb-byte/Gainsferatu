@@ -46,6 +46,7 @@ import de.gainsferatu.app.data.SessionKind
 import de.gainsferatu.app.data.Plan
 import de.gainsferatu.app.data.Source
 import de.gainsferatu.app.domain.AdviceKind
+import de.gainsferatu.app.domain.Coach
 import de.gainsferatu.app.domain.Rules
 import de.gainsferatu.app.domain.WeekAdvice
 import java.time.LocalDate
@@ -382,7 +383,7 @@ fun SummaryScreen(vm: AppViewModel, screen: Screen.Summary) {
                     screen.records.forEach { T("${it.exercise}: ${it.text}", size = 15.sp, color = C.Nacht) }
                 }
             } else {
-                Tip("Gut gemacht. Iss was und schlaf, am besten bei Dunkelheit.")
+                Tip(Coach.summary(vm.data, s))
             }
             val day = screen.changedDay
             if (day != null && !answered) {
@@ -416,7 +417,7 @@ fun SummaryScreen(vm: AppViewModel, screen: Screen.Summary) {
                     done.forEach { log ->
                         val exercise = vm.data.exercise(log.exerciseId)
                         val best = log.sets.filter { !it.failed && it.kind != SetKind.AUFWAERMEN }
-                            .maxWithOrNull(compareBy({ if (exercise.timed) 0.0 else Rules.oneRepMax(it) ?: 0.0 }, { it.kg }, { it.reps }))
+                            .maxWithOrNull(compareBy({ if (it.kind == SetKind.ZUSATZ) 0 else 1 }, { it.band?.ordinal ?: 0 }, { if (exercise.timed) 0.0 else Rules.oneRepMax(it) ?: 0.0 }, { it.kg }, { it.reps }))
                         val record = screen.records.any { it.exercise == exercise.name }
                         Row(
                             Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = "Verlauf öffnen") { vm.open(Screen.ExerciseInfo(exercise.id, history = true)) },
@@ -424,7 +425,7 @@ fun SummaryScreen(vm: AppViewModel, screen: Screen.Summary) {
                             Alignment.CenterVertically,
                         ) {
                             T(exercise.name, Modifier.weight(1f), weight = FontWeight.Medium)
-                            Num(best?.let { setText(exercise, it.kg, it.reps) } ?: "–", size = 20.sp, color = if (record) C.Text else C.Leise)
+                            Num(best?.let { setText(exercise, it.kg, it.reps, it.band) } ?: "–", size = 20.sp, color = if (record) C.Text else C.Leise)
                             if (anyMax) {
                                 val max = best?.takeIf { !exercise.timed }?.let(Rules::oneRepMax)
                                 Num(max?.let(::oneDigit) ?: "–", Modifier.width(56.dp), 20.sp, weight = FontWeight.SemiBold, align = TextAlign.End)

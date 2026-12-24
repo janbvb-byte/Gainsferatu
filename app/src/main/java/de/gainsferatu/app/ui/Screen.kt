@@ -5,6 +5,8 @@ import de.gainsferatu.app.data.PlanDay
 
 enum class LibraryMode { STOEBERN, EINHEIT, TRAININGSTAG, HIIT, ZUORDNEN, ERSETZEN }
 
+enum class PlaceUse { HEUTE, PLAN, BEARBEITEN }
+
 /** Alle Bildschirme. Der Titel steht auch in der Problem-E-Mail. */
 sealed class Screen(val title: String) {
     data object Training : Screen("Training")
@@ -23,5 +25,7 @@ sealed class Screen(val title: String) {
     data class SessionInfo(val sessionId: String) : Screen("Einheit")
     data object Cardio : Screen("Ausdauer")
     data object Options : Screen("Einstellungen")
+    data object Coach : Screen("Gainsferatu")
+    data class PlaceEdit(val use: PlaceUse, val dayId: String? = null, val placeId: String? = null) : Screen("Ort")
     data object ImageSources : Screen("Bildquellen")
 }

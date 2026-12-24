@@ -165,6 +165,9 @@ object Icons {
     const val LINK = "M10 5H5v14h14v-5M13 4h7v7M20 4l-9 9"
     const val HISTORY = "M4 4v16h16M7 15l4-5 3 3 5-7"
     const val INFO = "M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0M12 11v5M12 7.5v.5"
+    const val PIN = "M12 21c-4.5-5 -7-8.3 -7-11.5a7 7 0 0 1 14 0c0 3.2 -2.5 6.5 -7 11.5zM9.5 9.5a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0 -5 0"
+    const val CHAIN = "M10 14l4-4M11 7l2-2a4.2 4.2 0 0 1 6 6l-2 2M13 17l-2 2a4.2 4.2 0 0 1 -6 -6l2-2"
+    const val EDIT = "M4 20l1-4L16 5l3 3L8 19zM13.5 7.5l3 3"
     const val IMPORT = "M12 4v11M8 11l4 4 4-4M5 20h14"
 }
 
@@ -303,23 +306,24 @@ fun Stepper(
     unit: String,
     label: String,
     modifier: Modifier = Modifier,
+    size: TextUnit = 44.sp,
     onMinus: () -> Unit,
     onPlus: () -> Unit,
     onType: () -> Unit,
 ) = Column(modifier, Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 60.dp).clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "$label eintippen", onClick = onType),
+        Modifier.fillMaxWidth().heightIn(min = 60.dp).clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "$label eintippen", onClick = onType).padding(bottom = 2.dp),
         Arrangement.Center,
-        Alignment.CenterVertically,
+        Alignment.Bottom,
     ) {
         Num(
             value,
             Modifier.alignByBaseline().drawBehind {
                 // Gepunktet wie ein Eingabefeld, damit man sieht, dass die Zahl antippbar ist.
-                val y = size.height - 1.dp.toPx()
-                drawLine(C.Leise, Offset(0f, y), Offset(size.width, y), 2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 2.dp.toPx())))
+                val y = this.size.height - 1.dp.toPx()
+                drawLine(C.Leise, Offset(0f, y), Offset(this.size.width, y), 2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 2.dp.toPx())))
             },
-            44.sp, weight = FontWeight.SemiBold,
+            size, weight = FontWeight.SemiBold,
         )
         if (unit.isNotEmpty()) Num(unit, Modifier.padding(start = 5.dp).alignByBaseline(), 17.sp, C.Leise)
     }

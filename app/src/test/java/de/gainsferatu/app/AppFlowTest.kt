@@ -20,18 +20,28 @@ import androidx.lifecycle.ViewModelProvider
 import de.gainsferatu.app.data.AppData
 import de.gainsferatu.app.data.Backup
 import de.gainsferatu.app.data.BackupCodec
+import de.gainsferatu.app.data.Band
+import de.gainsferatu.app.data.CoachLevel
 import de.gainsferatu.app.data.DayStat
 import de.gainsferatu.app.data.Equipment
 import de.gainsferatu.app.data.Exercise
+import de.gainsferatu.app.data.Gear
 import de.gainsferatu.app.data.LoggedExercise
 import de.gainsferatu.app.data.LoggedSet
 import de.gainsferatu.app.data.Measurement
 import de.gainsferatu.app.data.Muscle
+import de.gainsferatu.app.data.Place
+import de.gainsferatu.app.data.Plan
+import de.gainsferatu.app.data.PlanDay
+import de.gainsferatu.app.data.PlanItem
+import de.gainsferatu.app.data.SayKind
 import de.gainsferatu.app.data.Session
+import de.gainsferatu.app.data.SetKind
 import de.gainsferatu.app.data.SetState
 import de.gainsferatu.app.data.Source
 import de.gainsferatu.app.data.StarterPlans
 import de.gainsferatu.app.data.Store
+import de.gainsferatu.app.data.Today
 import de.gainsferatu.app.domain.BodyValue
 import de.gainsferatu.app.domain.HealthSnapshot
 import de.gainsferatu.app.domain.Rules
@@ -321,8 +331,10 @@ class AppFlowTest {
     @Test
     fun `Jede Uebung hat ihr Bild und die Quellen stehen in der App`() {
         val missing = vm.data.allExercises().filter { ExerciseImages.load(app, it.id, 1) == null }
-        assertEquals(emptyList<String>(), missing.map { it.id })
-        val single = vm.data.allExercises().filter { ExerciseImages.load(app, it.id, 2) == null }
+        // Für diese fünf gibt es in der Quelle keine Zeichnung, sie zeigen das Muskelbild.
+        val noPicture = setOf("band_brustdruecken", "band_schulterdruecken", "band_seitheben", "band_curls", "band_trizeps")
+        assertEquals(noPicture, missing.map { it.id }.toSet())
+        val single = vm.data.allExercises().filter { it.id !in noPicture && ExerciseImages.load(app, it.id, 2) == null }
         assertEquals(setOf("plank", "wandsitz", "dead_hang", "ab_wheel"), single.map { it.id }.toSet())
 
         rule.runOnUiThread { vm.open(Screen.ExerciseInfo("bankdruecken")) }
@@ -563,6 +575,250 @@ class AppFlowTest {
     @Test
     @Config(sdk = [35], qualifiers = "de-w360dp-h640dp-320dpi", fontScale = 1.3f)
     fun `Kleines Handy mit grosser Schrift`() = small("51-gross")
+
+    // ---- Gainsferatu als Coach ----
+
+    private fun coach(level: CoachLevel) = rule.runOnUiThread { vm.setCoach(level) }
+
+    @Test
+    fun `Woanders trainieren tauscht nur fuer heute`() {
+        load()
+        coach(CoachLevel.VIEL)
+        shot("60-ort-studio")
+        val plan = vm.data.standardPlan!!
+        tap("Studio")
+        shot("61-ort-wahl")
+        tap("Zuhause")
+        shot("62-zuhause")
+        rule.onNodeWithText("Heute zuhause.").assertIsDisplayed()
+        rule.onNodeWithText("statt Bankdrücken").assertIsDisplayed()
+        tapIcon("Anderen Ersatz für Bankdrücken wählen")
+        shot("63-ersatz-wahl")
+        tap("Liegestütz")
+        assertEquals("liegestuetz", vm.data.today!!.swaps.values.single())
+        tap("Zuhause")
+        tap("Anderer Ort")
+        rule.waitForIdle()
+        tap("Kurzhanteln")
+        tap("Ort merken")
+        rule.onNodeWithContentDescription("Name").performTextInput("Bei Oma")
+        shot("64-neuer-ort")
+        tap("Für heute übernehmen")
+        shot("65-bei-oma")
+        assertEquals(setOf(Gear.KURZHANTEL), vm.data.today!!.place.gear)
+        assertTrue(vm.data.places.any { it.name == "Bei Oma" })
+        rule.runOnUiThread { vm.trainAt(plan, plan.days[0], vm.data.places.first { it.id == Place.HOTEL }) }
+        shot("66-hotel")
+
+        tap("Training starten")
+        tap("4")
+        rule.waitForIdle()
+        shot("67-hotel-training")
+        assertEquals("Hotel", vm.running.session!!.place!!.name)
+        tap("Satz 1 fertig")
+        shot("68-hotel-pause")
+        rule.runOnUiThread { vm.finishSession() }
+        rule.waitForIdle()
+        shot("69-hotel-abschluss")
+        rule.onNodeWithText("Im Training geändert").assertDoesNotExist()
+        assertNull(vm.data.today)
+        assertEquals(plan.days, vm.data.plans.first { it.id == plan.id }.days)
+        assertEquals(1, vm.data.plans.first { it.id == plan.id }.nextDay)
+        assertEquals("liegestuetz", vm.data.sessions.last().exercises.single().exerciseId)
+    }
+
+    @Test
+    fun `Der andere Ort gilt am naechsten Tag nicht mehr`() {
+        load()
+        val plan = vm.data.standardPlan!!
+        rule.runOnUiThread { vm.update { it.copy(today = Today(LocalDate.now().toEpochDay() - 1, Place.defaults[2])) } }
+        rule.waitForIdle()
+        assertNull(vm.todayAway(plan, plan.days[0]))
+        rule.onNodeWithText("Studio").assertIsDisplayed()
+    }
+
+    @Test
+    fun `Trainingsort im Plan und fuer einen Tag`() {
+        load()
+        tap("Push Pull Beine")
+        rule.runOnUiThread {
+            vm.draft = vm.data.standardPlan
+            vm.open(Screen.PlanEdit)
+        }
+        shot("70-plan-ort")
+        tap("Studio")
+        shot("71-plan-ort-wahl")
+        tap("Zuhause")
+        assertEquals("zuhause", vm.draft!!.placeId)
+        rule.runOnUiThread { vm.open(Screen.DayEdit(vm.draft!!.days[1].id)) }
+        shot("72-tag-ort")
+        tap("Zuhause")
+        tap("Hotel")
+        assertEquals(Place.HOTEL, vm.draft!!.days[1].placeId)
+        rule.runOnUiThread { vm.back() }
+        shot("73-plan-mit-tag")
+    }
+
+    @Test
+    fun `Stufen stehen in den Einstellungen`() {
+        tapIcon("Einstellungen")
+        rule.onNodeWithText("Redet mit: Normal").performScrollTo()
+        shot("74-einstellungen")
+        tap("Redet mit: Normal")
+        shot("75-stufen")
+        tap("Viel")
+        shot("76-stufen-viel")
+        assertEquals(CoachLevel.VIEL, vm.data.settings.coach)
+    }
+
+    private fun set(kg: Double, reps: Int, rpe: Int) = rule.runOnUiThread {
+        val s = vm.running.session!!
+        vm.editSet(s.current, s.items[s.current].openIndex) { it.copy(kg = kg, reps = reps, rpe = rpe) }
+        vm.finishSet(SetState.FERTIG)
+    }
+
+    private fun coachTour(prefix: String, level: CoachLevel) {
+        load()
+        coach(level)
+        startFirst()
+        rule.waitForIdle()
+        set(85.0, 8, 8)
+        shot("$prefix-bestwert")
+        assertEquals(SayKind.BESTWERT, vm.running.session!!.say!!.kind)
+        tap("Weiter")
+        assertNull(vm.running.session!!.say)
+        set(85.0, 5, 10)
+        shot("$prefix-hilfe")
+        tap("+30 s")
+        assertNull(vm.running.session!!.say)
+        rule.runOnUiThread {
+            vm.reopenSet(1)
+            vm.running.session!!.let { vm.finishSet(SetState.FERTIG) }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithText("Nächster mit 80\u00A0kg").performClick()
+        assertEquals(80.0, vm.running.session!!.items[0].sets[2].kg, 0.0)
+        rule.runOnUiThread {
+            vm.reopenSet(1)
+            vm.editSet(0, 1) { it.copy(reps = 7, rpe = 8) }
+            vm.finishSet(SetState.FERTIG)
+        }
+        set(82.5, 7, 8)
+        set(82.5, 7, 8)
+        tap("Weiter")
+        rule.waitForIdle()
+        shot("$prefix-zusatzsatz")
+        assertEquals(SayKind.ZUSATZSATZ, vm.running.session!!.say!!.kind)
+        rule.onNodeWithText("Satz dazu").performScrollTo().performClick()
+        rule.waitForIdle()
+        shot("$prefix-zusatzsatz-offen")
+        rule.onNodeWithText("Zusatzsatz fertig").performClick()
+        rule.waitForIdle()
+        assertEquals(SetKind.ZUSATZ, vm.running.session!!.items[0].sets.last().kind)
+        shot("$prefix-zusatzsatz-fertig")
+        rule.runOnUiThread { vm.finishSession() }
+        rule.waitForIdle()
+        shot("$prefix-abschluss")
+        assertEquals(SetKind.ZUSATZ, vm.data.sessions.last().exercises[0].sets.last().kind)
+    }
+
+    @Test
+    fun `Coach im Training, Stufe Normal`() = coachTour("80", CoachLevel.NORMAL)
+
+    @Test
+    fun `Coach im Training, Stufe Viel`() = coachTour("81", CoachLevel.VIEL)
+
+    @Test
+    @Config(sdk = [35], qualifiers = "de-w360dp-h640dp-320dpi", fontScale = 1.3f)
+    fun `Coach auf kleinem Handy mit grosser Schrift`() {
+        coachTour("82", CoachLevel.VIEL)
+        rule.runOnUiThread {
+            vm.tab(Screen.Training)
+            val plan = vm.data.standardPlan!!
+            vm.trainAt(plan, plan.days[plan.nextDay], vm.data.places.first { it.id == Place.HOTEL })
+        }
+        shot("82-hotel")
+        tap("Hotel")
+        shot("82-ort-wahl")
+        tap("Anderer Ort")
+        shot("82-neuer-ort")
+    }
+
+    /** Plan mit einem Armtag und stehendem Schulterdrücken. */
+    private fun arms() = rule.runOnUiThread {
+        val day = PlanDay(name = "Arme", items = listOf("schulterdruecken_lh", "curls_kh", "seitheben_kh", "trizeps_kabel").map { PlanItem(exerciseId = it, repMin = 8, repMax = 10, restSec = 90) })
+        val plan = Plan(name = "Test", days = listOf(day), cycleStart = LocalDate.now().toEpochDay())
+        val now = System.currentTimeMillis()
+        val sessions = (1..3).map { Session(title = "Arme", startedAt = now - it * 7 * Rules.DAY_MS, exercises = listOf(LoggedExercise("schulterdruecken_lh", 8, 10, List(3) { LoggedSet(55.0, 9, 8) }))) }
+        vm.import(Backup(data = AppData(plans = listOf(plan), standardPlanId = plan.id, sessions = sessions)))
+        vm.message = null
+        vm.setCoach(CoachLevel.VIEL)
+    }
+
+    private fun proposals(prefix: String) {
+        arms()
+        startFirst()
+        rule.waitForIdle()
+        shot("$prefix-alternative")
+        rule.onNodeWithText("Mal Arnold Press?").assertExists()
+        rule.onNodeWithText("Heute tauschen").performScrollTo().performClick()
+        assertEquals("arnold_press", vm.running.session!!.items[0].exerciseId)
+        rule.runOnUiThread { vm.select(1) }
+        rule.waitForIdle()
+        shot("$prefix-supersatz")
+        rule.onNodeWithText("Verbinden").performScrollTo().performClick()
+        rule.waitForIdle()
+        shot("$prefix-verbunden")
+        val s = vm.running.session!!
+        assertEquals(listOf("arnold_press", "curls_kh", "trizeps_kabel", "seitheben_kh"), s.items.map { it.exerciseId })
+        assertEquals(1..2, s.supersetOf(1))
+        assertEquals(2, s.proposals)
+    }
+
+    @Test
+    fun `Alternative und Supersatz vor dem ersten Satz`() {
+        proposals("83")
+        set(14.0, 9, 8)
+        rule.waitForIdle()
+        assertEquals(2, vm.running.session!!.current)
+        // Ein Nein bleibt zwei Wochen gemerkt.
+        rule.runOnUiThread { vm.discardSession() }
+        arms()
+        startFirst()
+        rule.waitForIdle()
+        rule.onNodeWithText("Nein").performScrollTo().performClick()
+        assertEquals(false, vm.data.coach.events.single().accepted)
+        rule.runOnUiThread { vm.discardSession() }
+        startFirst()
+        assertNull(vm.running.session!!.say)
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "de-w360dp-h695dp-480dpi")
+    fun `Vorschlaege auf schmalem Handy`() = proposals("84")
+
+    @Test
+    fun `Banduebung mit Staerke statt Kilogramm`() {
+        rule.runOnUiThread {
+            val day = PlanDay(name = "Band", items = listOf(PlanItem(exerciseId = "band_seitheben", repMin = 12, repMax = 15), PlanItem(exerciseId = "band_row")))
+            val plan = Plan(name = "Band", days = listOf(day))
+            vm.import(Backup(data = AppData(plans = listOf(plan), standardPlanId = plan.id)))
+        }
+        startFirst()
+        rule.waitForIdle()
+        shot("85-band")
+        tapIcon("Bandstärke erhöhen")
+        assertEquals(Band.SCHWER, vm.running.session!!.items[0].sets[0].band)
+        tapIcon("Bandstärke verringern")
+        tap("Satz 1 fertig")
+        shot("86-band-pause")
+        rule.runOnUiThread { vm.finishSession() }
+        rule.waitForIdle()
+        shot("87-band-abschluss")
+        assertEquals(Band.MITTEL, vm.data.sessions.single().exercises.single().sets.single().band)
+        rule.runOnUiThread { vm.open(Screen.ExerciseInfo("band_seitheben", history = true)) }
+        shot("88-band-verlauf")
+    }
 
     @Test
     fun `Plan aus Alpha Progression teilen, pruefen und mit Supersatz trainieren`() {
