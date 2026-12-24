@@ -201,11 +201,26 @@ data class Measurement(
     val muscleKg: Double? = null,
     val fatPct: Double? = null,
     val source: Source = Source.MANUELL,
+    /** Umfänge in Zentimetern. */
+    val belly: Double? = null,
+    val chest: Double? = null,
+    val arm: Double? = null,
+    val thigh: Double? = null,
 )
 
-/** Schritte und Gesamtverbrauch eines Tages aus Health Connect. */
+/** Tageswerte aus Health Connect. */
 @Serializable
-data class DayStat(val day: Long, val steps: Int? = null, val kcal: Int? = null)
+data class DayStat(
+    val day: Long,
+    val steps: Int? = null,
+    val kcal: Int? = null,
+    /** Grundumsatz für den ganzen Tag. */
+    val basal: Int? = null,
+    /** Schlaf der Nacht, die an diesem Tag endet. */
+    val sleepMin: Int? = null,
+    val sleepPulse: Int? = null,
+    val vo2max: Double? = null,
+)
 
 @Serializable
 data class Settings(
@@ -219,6 +234,8 @@ data class Settings(
     /** Senkrechte Position des E-Mail-Knopfs, 0 oben bis 1 unten. */
     val mailButtonPos: Float = 0.24f,
     val coach: CoachLevel = CoachLevel.NORMAL,
+    /** Hinweis auf fehlende Rechte in Health Connect weggetippt. */
+    val accessHintOff: Boolean = false,
     val hiitRounds: Int = 8,
     val hiitWork: Int = 40,
     val hiitRest: Int = 20,
@@ -389,6 +406,6 @@ data class Backup(
 ) {
     companion object {
         const val APP = "gainsferatu"
-        const val VERSION = 5
+        const val VERSION = 6
     }
 }

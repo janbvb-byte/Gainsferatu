@@ -121,6 +121,9 @@ fun App(vm: AppViewModel, activity: ComponentActivity) {
     val askHealth = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) {
         vm.syncHealth(force = true)
     }
+    val connect = {
+        if (vm.health == HealthState.UPDATE) openHealthConnectStore(activity) else askHealth.launch(HealthConnect.PERMISSIONS)
+    }
     val pickPlan = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val text = uri?.let { read(activity, it) }
         if (text != null) vm.readPlan(text) else if (uri != null) vm.importError = "Die Datei lässt sich nicht lesen."
@@ -147,9 +150,11 @@ fun App(vm: AppViewModel, activity: ComponentActivity) {
                             }
                         }
                         Screen.Statistics -> StatisticsScreen(vm)
-                        Screen.Body -> BodyScreen(vm) {
-                            if (vm.health == HealthState.UPDATE) openHealthConnectStore(activity) else askHealth.launch(HealthConnect.PERMISSIONS)
-                        }
+                        Screen.Body -> BodyScreen(vm, connect)
+                        Screen.Energy -> EnergyScreen(vm)
+                        Screen.Sport -> SportScreen(vm)
+                        Screen.BodyData -> BodyDataScreen(vm)
+                        is Screen.Measure -> MeasureScreen(vm, screen.id)
                         is Screen.PlanImport -> PlanImportScreen(vm, screen.text) { pickPlan.launch(arrayOf("*/*")) }
                         Screen.Plans -> PlansScreen(vm)
                         Screen.PlanEdit -> PlanEditScreen(vm)
@@ -170,6 +175,7 @@ fun App(vm: AppViewModel, activity: ComponentActivity) {
                             onExport = { BackupShare.share(activity, fileName, vm.exportJson()) },
                             onSaveFile = { saveFile.launch(fileName) },
                             // Manche Dateimanager melden JSON-Dateien mit einem anderen Typ, deshalb sind alle wählbar.
+                            onConnect = connect,
                             onImport = { pickFile.launch(arrayOf("*/*")) },
                         )
                     }

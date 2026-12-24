@@ -17,7 +17,7 @@ import de.gainsferatu.app.data.Backup
 import de.gainsferatu.app.data.SessionKind
 
 @Composable
-fun OptionsScreen(vm: AppViewModel, onExport: () -> Unit, onSaveFile: () -> Unit, onImport: () -> Unit) {
+fun OptionsScreen(vm: AppViewModel, onExport: () -> Unit, onSaveFile: () -> Unit, onConnect: () -> Unit, onImport: () -> Unit) {
     val s = vm.data.settings
     val context = LocalContext.current
     Page("Einstellungen", onBack = { vm.back() }) {
@@ -49,6 +49,7 @@ fun OptionsScreen(vm: AppViewModel, onExport: () -> Unit, onSaveFile: () -> Unit
                 LineIcon(Icons.NEXT, 20.dp, C.Leise)
             }
         }
+        HealthCard(vm, onConnect)
         Card(gap = 12.dp) {
             Heading("Steigerung")
             CountRow("Oberkörper, kg", kgText(s.incUpper), { vm.settings { it.copy(incUpper = (it.incUpper - 0.5).coerceAtLeast(0.5)) } }, { vm.settings { it.copy(incUpper = (it.incUpper + 0.5).coerceAtMost(10.0)) } })

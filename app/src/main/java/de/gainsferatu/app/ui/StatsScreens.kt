@@ -72,13 +72,6 @@ fun StatisticsScreen(vm: AppViewModel) {
         MaxList(vm, trained)
         data.standardPlan?.let { NextWeek(vm, it) }
         Week(vm)
-        val sessions = remember(data.sessions) { data.sessions.sortedByDescending { it.startedAt } }
-        var shown by rememberSaveable { mutableIntStateOf(20) }
-        Card {
-            Heading("Alle Einheiten", Modifier.padding(bottom = 8.dp))
-            sessions.take(shown).forEach { s -> SessionRow(s) { vm.open(Screen.SessionInfo(s.id)) } }
-        }
-        if (sessions.size > shown) SmallButton("Mehr zeigen", Modifier.fillMaxWidth()) { shown += 40 }
         Spacer(Modifier.height(8.dp))
     }
 }
@@ -292,8 +285,6 @@ private fun Week(vm: AppViewModel) = Card(gap = 16.dp) {
     }
 }
 
-private fun clockHours(seconds: Long) = "%d:%02d".format(seconds / 3600, seconds / 60 % 60)
-
 private fun details(s: Session): String = listOfNotNull(
     dayText(s.startedAt),
     if (s.skipped) "ausgelassen" else "${(s.durationSec + 30) / 60} min",
@@ -302,19 +293,6 @@ private fun details(s: Session): String = listOfNotNull(
     s.kcal?.let { if (s.source == Source.MANUELL) "ca. $it kcal" else "$it kcal" },
     if (s.source == Source.MANUELL) null else s.source.label,
 ).joinToString(", ")
-
-@Composable
-private fun SessionRow(s: Session, onClick: () -> Unit) = Row(
-    Modifier.fillMaxWidth().heightIn(min = 68.dp).clickable(onClick = onClick),
-    Arrangement.spacedBy(12.dp),
-    Alignment.CenterVertically,
-) {
-    Column(Modifier.weight(1f)) {
-        T(s.title, size = 17.sp, color = if (s.skipped) C.Leise else C.Text, weight = FontWeight.SemiBold)
-        T(details(s), size = 14.sp, color = C.Leise)
-    }
-    LineIcon(Icons.NEXT, 20.dp, C.Leise)
-}
 
 /** Kennzahlen einer Einheit, je zwei nebeneinander. */
 @Composable

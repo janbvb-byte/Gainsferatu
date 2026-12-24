@@ -4,6 +4,7 @@ import android.app.Application
 import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -911,7 +912,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var syncing by mutableStateOf(false)
         private set
-    private var lastSync = 0L
+    /** Zeit des letzten Abgleichs, 0 vor dem ersten. */
+    var lastSync by mutableLongStateOf(0L)
+        private set
+    /** Health Connect ist verbunden, Schlaf, Grundumsatz oder VO₂max sind aber noch nicht erlaubt. */
+    var accessMissing by mutableStateOf(false)
+        private set
 
     /** Gleicht mit der Uhr ab. Ohne [force] höchstens alle fünf Minuten. */
     fun syncHealth(force: Boolean = false) {
@@ -927,6 +933,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     val merged = HealthMerge.apply(data, snapshot)
                     if (merged != data) update { merged }
                     lastSync = now()
+                    accessMissing = !snapshot.mayReadBody
                     if (force) message = Message(syncResult(snapshot, before))
                 }
             } catch (e: CancellationException) {
@@ -944,7 +951,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun syncResult(snapshot: HealthSnapshot, before: Set<String>): String {
         val new = data.sessions.count { it.id !in before }
         return when {
-            !snapshot.mayReadWorkouts -> "Der Zugriff auf Trainings fehlt. Tipp auf Zugriff und erlaube „Training“."
+            !snapshot.mayReadWorkouts -> "Der Zugriff auf Trainings fehlt. Erlaube „Training“ in den Einstellungen unter Uhr."
             new == 1 -> "Abgeglichen, 1 neues Training"
             new > 1 -> "Abgeglichen, $new neue Trainings"
             snapshot.workouts.isEmpty() -> "Abgeglichen. In Health Connect liegt noch kein Training."

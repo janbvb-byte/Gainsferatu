@@ -169,6 +169,16 @@ object Icons {
     const val CHAIN = "M10 14l4-4M11 7l2-2a4.2 4.2 0 0 1 6 6l-2 2M13 17l-2 2a4.2 4.2 0 0 1 -6 -6l2-2"
     const val EDIT = "M4 20l1-4L16 5l3 3L8 19zM13.5 7.5l3 3"
     const val IMPORT = "M12 4v11M8 11l4 4 4-4M5 20h14"
+    const val SYNC = "M19 8a8 8 0 0 0 -14 2M5 16a8 8 0 0 0 14 -2M19 4v4h-4M5 20v-4h4"
+    const val HEART = "M12 20s-7.5-4.6 -7.5-10A4.2 4.2 0 0 1 12 7.5 4.2 4.2 0 0 1 19.5 10c0 5.4 -7.5 10 -7.5 10z"
+    const val FLAME = "M12 3c1 4 6 6 6 11a6 6 0 0 1 -12 0c0-3 2-4 2.5-6.5C10 9 11 10 11 11c1.5-2 1.5-5 1-8z"
+    const val CLOCK = "M3.5 12a8.5 8.5 0 1 0 17 0a8.5 8.5 0 1 0 -17 0M12 7v5l3.5 2"
+    const val BOLT = "M13 3L6 13.5h5L10 21l7.5-11H12z"
+    const val MOON = "M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z"
+    const val RUNNER = "M13.2 4.5a1.8 1.8 0 1 0 3.6 0a1.8 1.8 0 1 0 -3.6 0M5 11l3.5-3L13 9l-2.5 5 3.5 2.5V21M10 15l-2 3H4M13 9l2.5 3H19"
+    const val STEPS = "M8 4c2 0 3 2 3 4.5S10 13 8.5 13 6 11 6 8.5 6.5 4 8 4zM7 16h3v1.5a1.5 1.5 0 0 1 -3 0zM16 7c1.5 0 2 2 2 4.5S17 16 15.5 16 13 14 13 11.5 14.5 7 16 7zM14 19h3v.5a1.5 1.5 0 0 1 -3 0z"
+    const val TAPE = "M3.5 11a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0 -11 0M7.5 11a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0 -3 0M9 16.5h12v-4M13 16.5v-2M17 16.5v-2"
+    const val PULSE = "M3 12h4l3-7 4 14 3-7h4"
 }
 
 @Composable
@@ -358,12 +368,13 @@ fun Card(
     gap: Dp = 0.dp,
     vertical: Dp = 20.dp,
     bottom: Dp = vertical,
+    side: Dp = 20.dp,
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) = Column(
     modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(color)
         .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-        .padding(start = 20.dp, end = 20.dp, top = vertical, bottom = bottom),
+        .padding(start = side, end = side, top = vertical, bottom = bottom),
     Arrangement.spacedBy(gap),
     content = content,
 )

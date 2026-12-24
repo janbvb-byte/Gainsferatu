@@ -6,13 +6,16 @@ import androidx.health.connect.client.aggregate.AggregateMetric
 import androidx.health.connect.client.aggregate.AggregationResult
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.ActiveCaloriesBurnedRecord
+import androidx.health.connect.client.records.BasalMetabolicRateRecord
 import androidx.health.connect.client.records.BodyFatRecord
 import androidx.health.connect.client.records.DistanceRecord
 import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.HeartRateRecord
 import androidx.health.connect.client.records.Record
+import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.StepsRecord
 import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
+import androidx.health.connect.client.records.Vo2MaxRecord
 import androidx.health.connect.client.records.WeightRecord
 import androidx.health.connect.client.records.metadata.Device
 import androidx.health.connect.client.records.metadata.Metadata
@@ -24,6 +27,8 @@ import de.gainsferatu.app.data.DayStat
 import de.gainsferatu.app.data.Source
 import de.gainsferatu.app.domain.BodyValue
 import de.gainsferatu.app.domain.HealthSnapshot
+import de.gainsferatu.app.domain.Sleep
+import de.gainsferatu.app.domain.SleepNight
 import de.gainsferatu.app.domain.WatchWorkout
 import java.time.Instant
 import java.time.LocalDate
@@ -68,7 +73,21 @@ class HealthConnect(private val context: Context) : HealthGateway {
         } else {
             emptyMap()
         }
-        val stats = (steps.keys + kcal.keys).sorted().map { DayStat(it, steps[it], kcal[it]) }
+        val basal = if (may(BasalMetabolicRateRecord::class)) basalPerDay(all(BasalMetabolicRateRecord::class, range), firstDay) else emptyMap()
+        val nights = if (may(SleepSessionRecord::class)) Sleep.perDay(all(SleepSessionRecord::class, range).map(::night), zone) else emptyMap()
+        val pulse = if (may(HeartRateRecord::class)) {
+            nights.mapNotNull { (day, list) -> pulse(list.maxBy { it.end - it.start })?.let { day to it } }.toMap()
+        } else {
+            emptyMap()
+        }
+        val vo2 = if (may(Vo2MaxRecord::class)) {
+            all(Vo2MaxRecord::class, range).sortedBy { it.time }.associate { it.time.atZone(zone).toLocalDate().toEpochDay() to it.vo2MillilitersPerMinuteKilogram }
+        } else {
+            emptyMap()
+        }
+        val stats = (steps.keys + kcal.keys + basal.keys + nights.keys + vo2.keys).sorted().map { day ->
+            DayStat(day, steps[day], kcal[day], basal[day], nights[day]?.sumOf { it.asleepMin }, pulse[day], vo2[day])
+        }
         return HealthSnapshot(
             from = from.toEpochMilli(),
             to = now.toEpochMilli(),
@@ -85,7 +104,28 @@ class HealthConnect(private val context: Context) : HealthGateway {
             },
             workouts = if (may(ExerciseSessionRecord::class)) all(ExerciseSessionRecord::class, range).map { workout(it, ::may) } else emptyList(),
             mayReadWorkouts = may(ExerciseSessionRecord::class),
+            mayReadBody = NEW_IN_7.all(::may),
         )
+    }
+
+    /** Ein gemessener Grundumsatz gilt, bis der nächste kommt. */
+    private fun basalPerDay(records: List<BasalMetabolicRateRecord>, firstDay: LocalDate): Map<Long, Int> {
+        if (records.isEmpty()) return emptyMap()
+        val sorted = records.sortedBy { it.time }.map { it.time.atZone(ZoneId.systemDefault()).toLocalDate().toEpochDay() to it.basalMetabolicRate.inKilocaloriesPerDay.roundToInt() }
+        return (firstDay.toEpochDay()..LocalDate.now().toEpochDay()).associateWith { day -> (sorted.lastOrNull { it.first <= day } ?: sorted.first()).second }
+    }
+
+    private fun night(r: SleepSessionRecord): SleepNight {
+        val awake = setOf(SleepSessionRecord.STAGE_TYPE_AWAKE, SleepSessionRecord.STAGE_TYPE_AWAKE_IN_BED, SleepSessionRecord.STAGE_TYPE_OUT_OF_BED)
+        val lost = r.stages.filter { it.stage in awake }.sumOf { it.endTime.epochSecond - it.startTime.epochSecond }
+        val asleep = r.endTime.epochSecond - r.startTime.epochSecond - lost
+        return SleepNight(r.startTime.toEpochMilli(), r.endTime.toEpochMilli(), (asleep / 60).toInt().coerceAtLeast(0))
+    }
+
+    private suspend fun pulse(night: SleepNight): Int? {
+        if (night.end <= night.start) return null
+        val time = TimeRangeFilter.between(Instant.ofEpochMilli(night.start), Instant.ofEpochMilli(night.end))
+        return client.aggregate(AggregateRequest(setOf(HeartRateRecord.BPM_AVG), time))[HeartRateRecord.BPM_AVG]?.toInt()
     }
 
     private suspend fun <T : Any> perDay(metric: AggregateMetric<T>, firstDay: LocalDate, convert: (T) -> Int): Map<Long, Int> =
@@ -155,6 +195,9 @@ class HealthConnect(private val context: Context) : HealthGateway {
     }
 
     companion object {
+        /** Seit 0.7.0 dazugekommen. Wer schon verbunden war, muss sie einmal nachträglich erlauben. */
+        private val NEW_IN_7 = listOf(SleepSessionRecord::class, BasalMetabolicRateRecord::class, Vo2MaxRecord::class)
+
         val PERMISSIONS: Set<String> = setOf(
             StepsRecord::class,
             TotalCaloriesBurnedRecord::class,
@@ -164,6 +207,9 @@ class HealthConnect(private val context: Context) : HealthGateway {
             HeartRateRecord::class,
             WeightRecord::class,
             BodyFatRecord::class,
+            SleepSessionRecord::class,
+            BasalMetabolicRateRecord::class,
+            Vo2MaxRecord::class,
         ).map { HealthPermission.getReadPermission(it) }.toSet()
     }
 }

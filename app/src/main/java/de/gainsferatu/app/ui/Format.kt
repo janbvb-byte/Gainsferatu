@@ -61,3 +61,35 @@ fun dayText(ms: Long): String = Rules.date(ms).format(dayFormat).replace(".,", "
 fun longDate(day: LocalDate): String = day.format(longFormat)
 
 fun monthText(ms: Long): String = Rules.date(ms).format(monthFormat)
+
+/** Stunden und Minuten, zum Beispiel "5:39". */
+fun clockHours(seconds: Long): String = "%d:%02d".format(seconds / 3600, seconds / 60 % 60)
+
+/** Dauer einer Einheit: "32 min" oder "1:04 h". */
+fun duration(seconds: Long): String = ((seconds + 30) / 60).let { min -> if (min < 60) "$min min" else "${clockHours(min * 60)} h" }
+
+private val weekdayFormat = DateTimeFormatter.ofPattern("EEE", Locale.GERMANY)
+private val dateFormat = DateTimeFormatter.ofPattern("d. MMM", Locale.GERMANY)
+private val monthYearFormat = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.GERMANY)
+
+/** "Fr" */
+fun weekday(day: LocalDate): String = day.format(weekdayFormat).removeSuffix(".")
+
+fun monthName(day: LocalDate): String = day.format(if (day.year == LocalDate.now().year) monthFormat else monthYearFormat)
+
+/** "Heute", "Gestern", in der letzten Woche "Di", sonst "3. Dez". */
+fun nearDay(day: LocalDate, today: LocalDate = LocalDate.now()): String = when (val back = today.toEpochDay() - day.toEpochDay()) {
+    0L -> "Heute"
+    1L -> "Gestern"
+    in 2..6 -> weekday(day)
+    else -> day.format(dateFormat).removeSuffix(".") + if (back > 300) " ${day.year}" else ""
+}
+
+/** "heute", "gestern", "vor 6 Tagen", "vor 4 Wochen" */
+fun ago(day: LocalDate, today: LocalDate = LocalDate.now()): String = when (val back = today.toEpochDay() - day.toEpochDay()) {
+    in Long.MIN_VALUE..0 -> "heute"
+    1L -> "gestern"
+    in 2..13 -> "vor $back Tagen"
+    in 14..69 -> "vor ${back / 7} Wochen"
+    else -> "vor ${back / 30} Monaten"
+}

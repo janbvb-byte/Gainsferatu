@@ -18,6 +18,8 @@ data class HealthSnapshot(
     val workouts: List<WatchWorkout> = emptyList(),
     /** Falsch, wenn der Zugriff auf Trainings fehlt. Dann heißt eine leere Liste nichts. */
     val mayReadWorkouts: Boolean = true,
+    /** Falsch, wenn Schlaf, Grundumsatz oder VO₂max noch nicht freigegeben sind. */
+    val mayReadBody: Boolean = true,
 )
 
 data class BodyValue(val id: String, val at: Long, val value: Double, val source: Source)
@@ -44,9 +46,20 @@ object HealthMerge {
     private const val SAME_MEASUREMENT_MS = 10 * 60_000L
 
     fun apply(data: AppData, s: HealthSnapshot): AppData {
-        val days = (data.days.associateBy { it.day } + s.days.associateBy { it.day }).values.sortedBy { it.day }
+        val known = data.days.associateBy { it.day }
+        val days = (known + s.days.associate { it.day to it.orElse(known[it.day]) }).values.sortedBy { it.day }
         return data.copy(days = days, measurements = measurements(data, s), sessions = sessions(data, s))
     }
+
+    /** Ein fehlender Wert löscht keinen bekannten, zum Beispiel wenn ein Recht entzogen wurde. */
+    private fun DayStat.orElse(old: DayStat?) = if (old == null) this else copy(
+        steps = steps ?: old.steps,
+        kcal = kcal ?: old.kcal,
+        basal = basal ?: old.basal,
+        sleepMin = sleepMin ?: old.sleepMin,
+        sleepPulse = sleepPulse ?: old.sleepPulse,
+        vo2max = vo2max ?: old.vo2max,
+    )
 
     /** Übernommene Werte werden bei jedem Abgleich ersetzt. Von Hand geänderte bleiben, wie sie sind. */
     private fun replaceable(id: String, source: Source, at: Long, s: HealthSnapshot) =

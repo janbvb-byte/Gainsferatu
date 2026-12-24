@@ -24,7 +24,7 @@ class PrivacyActivity : ComponentActivity() {
             GainsferatuTheme {
                 Box(Modifier.fillMaxSize().background(C.Nacht).safeDrawingPadding()) {
                     Page("Deine Daten", onBack = ::finish) {
-                        T("Gainsferatu liest Schritte, Kalorien, Trainings, Strecke, Puls, Gewicht und Körperfett aus Health Connect. Daraus entstehen dein Tagesverbrauch, deine Läufe und dein Körperverlauf.")
+                        T("Gainsferatu liest Schritte, Kalorien, Trainings, Strecke, Puls, Schlaf, Grundumsatz, VO₂max, Gewicht und Körperfett aus Health Connect. Daraus entstehen dein Tagesverbrauch, deine Trainings und dein Körperverlauf.")
                         T("Alles bleibt auf diesem Handy. Gainsferatu schickt deine Gesundheitsdaten nirgendwohin und schreibt nichts in Health Connect.")
                         T("In der Sicherungsdatei für den Handywechsel sind die Werte enthalten. Du entscheidest selbst, wohin du sie teilst.")
                         T("Den Zugriff kannst du in Health Connect jederzeit entziehen.")

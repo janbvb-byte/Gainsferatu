@@ -8,6 +8,7 @@ import android.graphics.Canvas
 import android.os.Looper
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -79,6 +80,7 @@ class AppFlowTest {
             // Kein Test spricht mit dem echten Health Connect oder dem Internet.
             AppViewModel.healthGateway = { FakeHealth }
             FakeHealth.state = HealthState.KEIN_ZUGRIFF
+            FakeHealth.mayReadBody = true
             AppViewModel.download = { AlphaPage.html() }
             // Die Fabrik für ViewModels hält sonst die Application des vorigen Tests fest.
             ViewModelProvider.AndroidViewModelFactory::class.java.declaredFields
@@ -109,6 +111,9 @@ class AppFlowTest {
     }
 
     private fun tap(text: String) = rule.onAllNodesWithText(text).onFirst().performClick()
+
+    /** Karte, deren Text mit [text] beginnt. */
+    private fun tapCard(text: String) = rule.onNodeWithText(text, substring = true).performScrollTo().performClick()
 
     private fun tapIcon(label: String) = rule.onNodeWithContentDescription(label).performClick()
 
@@ -143,7 +148,7 @@ class AppFlowTest {
             plans = listOf(plan.copy(cycleStart = start)) + StarterPlans.create().drop(1),
             standardPlanId = plan.id,
             sessions = sessions,
-            measurements = (7 downTo 0).map { Measurement(at = now - it * 7 * Rules.DAY_MS, kg = 82.4 + it * 0.25, muscleKg = 38.9 - it * 0.05, fatPct = 17.8 + it * 0.15) },
+            measurements = (7 downTo 0).map { Measurement(at = now - it * 7 * Rules.DAY_MS, kg = 82.4 + it * 0.25, muscleKg = 38.9 - it * 0.05, fatPct = 17.8 + it * 0.15, belly = if (it % 4 == 0) 86.0 + it / 4 else null) },
         )
     }
 
@@ -294,9 +299,20 @@ class AppFlowTest {
         shot("22-koerper")
         tapIcon("Messung eintragen")
         shot("23-messung")
-        rule.onNodeWithContentDescription("Gewicht in kg").performTextInput("81,9")
-        tap("Messung speichern")
-        assertEquals(81.9, vm.data.bodyKg!!, 0.0)
+        // Nur angefasste Werte werden gespeichert, die anderen stehen blass als Vorlage da.
+        rule.onNodeWithContentDescription("Gewicht verringern").performClick()
+        tapIcon("Bauch erhöhen")
+        shot("23b-messung-neu")
+        tap("Speichern")
+        val saved = vm.data.measurements.maxBy { it.at }
+        assertEquals(82.3, saved.kg!!, 0.0)
+        assertEquals(86.5, saved.belly!!, 0.0)
+        assertNull(saved.fatPct)
+        assertEquals(Screen.Body, vm.screen)
+        // Eine alte Messung ändern und löschen.
+        rule.runOnUiThread { vm.open(Screen.Measure(saved.id)) }
+        tapIcon("Messung löschen")
+        assertTrue(vm.data.measurements.none { it.id == saved.id })
         rule.runOnUiThread { vm.open(Screen.ExerciseEdit()) }
         shot("24-eigene-uebung")
         rule.runOnUiThread { vm.replace(Screen.Cardio) }
@@ -307,7 +323,7 @@ class AppFlowTest {
         shot("26-lauf")
         tap("Lauf speichern")
         assertEquals(5.2, vm.data.sessions.last().distanceKm!!, 0.0)
-        assertEquals(426, vm.data.sessions.last().kcal)
+        assertEquals(428, vm.data.sessions.last().kcal)
     }
 
     @Test
@@ -575,6 +591,43 @@ class AppFlowTest {
     @Test
     @Config(sdk = [35], qualifiers = "de-w360dp-h640dp-320dpi", fontScale = 1.3f)
     fun `Kleines Handy mit grosser Schrift`() = small("51-gross")
+
+    /** Körper-Seiten mit Daten der Uhr, denen die neuen Rechte noch fehlen. */
+    private fun bodyTour(prefix: String) {
+        load()
+        FakeHealth.state = HealthState.VERBUNDEN
+        FakeHealth.mayReadBody = false
+        rule.runOnUiThread { vm.tab(Screen.Body); vm.syncHealth(force = true) }
+        rule.waitUntil(5_000) { vm.accessMissing }
+        rule.runOnUiThread { vm.message = null }
+        shot("$prefix-hinweis")
+        tap("Nicht jetzt")
+        rule.onNodeWithText("Erlauben").assertDoesNotExist()
+        shot("$prefix-koerper")
+        rule.onNodeWithText("Puls im Schlaf").performScrollTo()
+        rule.onNodeWithText("Sport", substring = true).performScrollTo()
+        shot("$prefix-kacheln")
+        rule.onNodeWithText("Kraftwerte", substring = true).performScrollTo()
+        shot("$prefix-koerper-unten")
+        rule.runOnUiThread { vm.open(Screen.Energy) }
+        shot("$prefix-verbrauch")
+        rule.runOnUiThread { vm.replace(Screen.Sport) }
+        shot("$prefix-sport")
+        rule.runOnUiThread { vm.replace(Screen.BodyData) }
+        shot("$prefix-koerperdaten")
+        rule.onNodeWithText("Alle Messungen").performScrollTo()
+        shot("$prefix-koerperdaten-unten")
+        rule.runOnUiThread { vm.replace(Screen.Measure()) }
+        shot("$prefix-messung")
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "de-w360dp-h695dp-480dpi")
+    fun `Koerper auf schmalem Handy`() = bodyTour("56")
+
+    @Test
+    @Config(sdk = [35], qualifiers = "de-w360dp-h640dp-320dpi", fontScale = 1.3f)
+    fun `Koerper auf kleinem Handy mit grosser Schrift`() = bodyTour("57")
 
     // ---- Gainsferatu als Coach ----
 
@@ -905,8 +958,36 @@ class AppFlowTest {
         FakeHealth.state = HealthState.VERBUNDEN
         rule.runOnUiThread { vm.syncHealth(force = true) }
         rule.waitUntil(5_000) { vm.data.days.isNotEmpty() }
+        rule.runOnUiThread { vm.message = null }
         shot("40-koerper-mit-uhr")
-        rule.onNodeWithText("Mit Health Connect verbunden").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Uhr verbinden").assertDoesNotExist()
+        rule.onNodeWithText("Uhr, gerade eben").assertIsDisplayed()
+        rule.onNodeWithText("Puls im Schlaf").performScrollTo()
+        shot("40b-koerper-sport")
+        rule.onNodeWithText("Kraftwerte").performScrollTo()
+        shot("40c-koerper-unten")
+        tapCard("Verbrauch heute")
+        assertEquals(Screen.Energy, vm.screen)
+        shot("40d-verbrauch")
+        tap("7 Tage")
+        rule.onAllNodesWithContentDescription("kcal", substring = true)[2].performClick()
+        shot("40e-verbrauch-tag")
+        tap("Jahr")
+        shot("40f-verbrauch-jahr")
+        rule.runOnUiThread { vm.back(); vm.open(Screen.Sport) }
+        shot("40g-sport")
+        rule.onNodeWithText("Alle Einheiten").performScrollTo()
+        tap("Laufen")
+        rule.onNodeWithText("Lauf 6 km").performScrollTo().assertIsDisplayed()
+        shot("40h-sport-laufen")
+        rule.runOnUiThread { vm.back(); vm.open(Screen.BodyData) }
+        shot("40i-koerperdaten")
+        rule.onNodeWithText("Alle Messungen").performScrollTo()
+        shot("40j-koerperdaten-unten")
+        rule.runOnUiThread { vm.back(); vm.open(Screen.Options) }
+        rule.onNodeWithText("Zugriff").performScrollTo().assertIsDisplayed()
+        shot("40k-einstellungen-uhr")
+        rule.runOnUiThread { vm.back() }
         val run = vm.data.sessions.first { it.id == "hc-lauf" }
         rule.runOnUiThread { vm.open(Screen.SessionInfo(run.id)) }
         shot("41-lauf-von-der-uhr")
@@ -921,6 +1002,7 @@ class AppFlowTest {
 
 private object FakeHealth : HealthGateway {
     var state = HealthState.KEIN_ZUGRIFF
+    var mayReadBody = true
 
     override suspend fun state() = state
 
@@ -931,10 +1013,11 @@ private object FakeHealth : HealthGateway {
         return HealthSnapshot(
             from = now - days * 24 * hour,
             to = now,
-            days = (0 until days).map { DayStat(today - it, (6000 + it * 397 % 7000).toInt(), (2300 + it * 173 % 900).toInt()) },
+            days = (0 until days).map { DayStat(today - it, (6000 + it * 397 % 7000).toInt(), (if (it == 0L) 2150 else 2500 + it * 173 % 700).toInt(), 1830, (432 - it * 37 % 90).toInt(), (54 + it % 5).toInt(), 44.0 - it / 10) },
             weights = listOf(BodyValue("gewicht", now - hour, 82.4, Source.WAAGE)),
             fats = listOf(BodyValue("fett", now - hour, 17.8, Source.WAAGE)),
             workouts = listOf(WatchWorkout("lauf", now - 5 * hour, now - 5 * hour + 1_980_000, true, Source.UHR, 6.0, 512, 148, 171), WatchWorkout("kraft", now - 26 * hour, now - 25 * hour, false, Source.UHR, null, 402, 122, 164, "Krafttraining")),
+            mayReadBody = mayReadBody,
         )
     }
 }
