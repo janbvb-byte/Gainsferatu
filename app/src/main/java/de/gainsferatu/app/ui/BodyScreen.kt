@@ -52,6 +52,7 @@ import de.gainsferatu.app.domain.TrendPoint
 import de.gainsferatu.app.health.HealthConnect
 import de.gainsferatu.app.health.HealthState
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlin.math.PI
@@ -430,8 +431,9 @@ fun HealthCard(vm: AppViewModel, onConnect: () -> Unit, onManage: () -> Unit) = 
     T("Mit Health Connect verbunden. Das kam beim letzten Abgleich an:", size = 15.sp, color = C.Leise)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val feed = vm.feed
-        if (feed.steps.none { it.name == SAMSUNG }) FeedRow("Samsung Health", feed.samsungAt?.let { "zuletzt ${timeText(it)}" } ?: "nichts")
+        if (feed.steps.none { it.name.startsWith(SAMSUNG) }) FeedRow("Samsung Health", feed.samsungAt?.let { "zuletzt ${timeText(it)}" } ?: "nichts")
         feed.steps.forEach { FeedRow(it.name, "${thousands(it.today)} Schritte, ${timeText(it.lastAt)}") }
+        vm.data.days.lastOrNull { it.day == LocalDate.now().toEpochDay() }?.steps?.let { FeedRow("In der App", "${thousands(it)} Schritte") }
         FeedRow("Letztes Training", feed.lastWorkout?.let { "${it.title}, ${timeText(it.end)}" } ?: "keins")
     }
     T(SAMSUNG_HELP, size = 15.sp, color = C.Leise)

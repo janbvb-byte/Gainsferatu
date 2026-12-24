@@ -69,7 +69,8 @@ object HealthMerge {
 
     /** Ein fehlender Wert löscht keinen bekannten, zum Beispiel wenn ein Recht entzogen wurde. */
     private fun DayStat.orElse(old: DayStat?) = if (old == null) this else copy(
-        steps = steps ?: old.steps,
+        // Ältere Tage kommen nur noch als Summe an. Ein genauer gezählter Wert von vorher bleibt dann stehen.
+        steps = listOfNotNull(steps, old.steps).maxOrNull(),
         kcal = kcal ?: old.kcal,
         basal = basal ?: old.basal,
         sleepMin = sleepMin ?: old.sleepMin,
