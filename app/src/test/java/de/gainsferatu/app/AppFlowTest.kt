@@ -910,6 +910,9 @@ class AppFlowTest {
         val run = vm.data.sessions.first { it.id == "hc-lauf" }
         rule.runOnUiThread { vm.open(Screen.SessionInfo(run.id)) }
         shot("41-lauf-von-der-uhr")
+        rule.runOnUiThread { vm.back(); vm.open(Screen.SessionInfo("hc-kraft")) }
+        shot("41b-kraft-von-der-uhr")
+        rule.onNodeWithText("Krafttraining").assertIsDisplayed()
         rule.runOnUiThread { vm.back(); vm.deleteSession(run.id); vm.syncHealth(force = true) }
         rule.waitForIdle()
         assertTrue(vm.data.sessions.none { it.id == run.id })
@@ -931,7 +934,7 @@ private object FakeHealth : HealthGateway {
             days = (0 until days).map { DayStat(today - it, (6000 + it * 397 % 7000).toInt(), (2300 + it * 173 % 900).toInt()) },
             weights = listOf(BodyValue("gewicht", now - hour, 82.4, Source.WAAGE)),
             fats = listOf(BodyValue("fett", now - hour, 17.8, Source.WAAGE)),
-            workouts = listOf(WatchWorkout("lauf", now - 5 * hour, now - 5 * hour + 1_980_000, true, Source.UHR, 6.0, 512, 148, 171)),
+            workouts = listOf(WatchWorkout("lauf", now - 5 * hour, now - 5 * hour + 1_980_000, true, Source.UHR, 6.0, 512, 148, 171), WatchWorkout("kraft", now - 26 * hour, now - 25 * hour, false, Source.UHR, null, 402, 122, 164, "Krafttraining")),
         )
     }
 }

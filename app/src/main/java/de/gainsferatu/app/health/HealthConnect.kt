@@ -84,6 +84,7 @@ class HealthConnect(private val context: Context) : HealthGateway {
                 emptyList()
             },
             workouts = if (may(ExerciseSessionRecord::class)) all(ExerciseSessionRecord::class, range).map { workout(it, ::may) } else emptyList(),
+            mayReadWorkouts = may(ExerciseSessionRecord::class),
         )
     }
 
@@ -127,6 +128,12 @@ class HealthConnect(private val context: Context) : HealthGateway {
                 ?.inKilocalories?.roundToInt()?.takeIf { it > 0 },
             avgPulse = sum?.get(HeartRateRecord.BPM_AVG)?.toInt(),
             maxPulse = sum?.get(HeartRateRecord.BPM_MAX)?.toInt(),
+            title = WorkoutTypes.title(r.exerciseType, r.title),
+            casual = WorkoutTypes.casual(
+                r.exerciseType,
+                r.metadata.recordingMethod == Metadata.RECORDING_METHOD_AUTOMATICALLY_RECORDED,
+                (r.endTime.epochSecond - r.startTime.epochSecond) / 60,
+            ),
         )
     }
 

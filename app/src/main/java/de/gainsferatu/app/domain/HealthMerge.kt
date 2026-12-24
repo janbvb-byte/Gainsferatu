@@ -16,6 +16,8 @@ data class HealthSnapshot(
     val weights: List<BodyValue> = emptyList(),
     val fats: List<BodyValue> = emptyList(),
     val workouts: List<WatchWorkout> = emptyList(),
+    /** Falsch, wenn der Zugriff auf Trainings fehlt. Dann heißt eine leere Liste nichts. */
+    val mayReadWorkouts: Boolean = true,
 )
 
 data class BodyValue(val id: String, val at: Long, val value: Double, val source: Source)
@@ -30,6 +32,10 @@ data class WatchWorkout(
     val kcal: Int? = null,
     val avgPulse: Int? = null,
     val maxPulse: Int? = null,
+    /** Trainingsart, zum Beispiel "Krafttraining". */
+    val title: String = if (run) "Lauf" else "Training",
+    /** Kurzer Spaziergang oder Atemübung. Die Uhr erkennt so etwas von selbst, es gehört nicht in die Liste. */
+    val casual: Boolean = false,
 )
 
 /** Führt die Daten der Uhr mit den eigenen zusammen, ohne etwas doppelt zu zählen. */
@@ -60,9 +66,9 @@ object HealthMerge {
     }
 
     private fun sessions(data: AppData, s: HealthSnapshot): List<Session> {
-        val kept = data.sessions.filterNot { replaceable(it.id, it.source, it.startedAt, s) && it.kind == SessionKind.LAUF }
+        val kept = data.sessions.filterNot { replaceable(it.id, it.source, it.startedAt, s) }
         val updated = kept.map { own ->
-            if (own.skipped || own.kind == SessionKind.LAUF) return@map own
+            if (own.skipped || own.kind == SessionKind.LAUF || own.kind == SessionKind.UHR) return@map own
             val watch = s.workouts.filter { !it.run }.maxByOrNull { overlap(own, it) }?.takeIf { covers(own, it) } ?: return@map own
             own.copy(
                 kcal = watch.kcal ?: own.kcal,
@@ -72,28 +78,35 @@ object HealthMerge {
             )
         }
         val taken = kept.map { it.id }.toSet() + data.ignoredImports
-        val runs = s.workouts.filter { w ->
-            // Einen von Hand eingetragenen Lauf zur gleichen Zeit gibt es dann schon.
-            w.run && PREFIX + w.id !in taken && kept.none { it.kind == SessionKind.LAUF && overlap(it, w) > 0 }
+        val new = s.workouts.filter { w ->
+            // Was in der App schon zur gleichen Zeit eingetragen ist, kommt nicht noch einmal dazu.
+            !w.casual && PREFIX + w.id !in taken && kept.none { !it.skipped && same(it, w) }
         }.map { w ->
             Session(
                 id = PREFIX + w.id,
-                kind = SessionKind.LAUF,
-                title = "Lauf",
+                kind = if (w.run) SessionKind.LAUF else SessionKind.UHR,
+                title = w.title,
                 startedAt = w.start,
                 durationSec = (w.end - w.start) / 1000,
                 distanceKm = w.km,
-                kcal = w.kcal ?: w.km?.let { Rules.runKcal(data.bodyKg, it) },
+                kcal = w.kcal ?: w.km?.takeIf { w.run }?.let { Rules.runKcal(data.bodyKg, it) },
                 source = w.source,
                 avgPulse = w.avgPulse,
                 maxPulse = w.maxPulse,
             )
         }
-        return updated + runs
+        return updated + new
     }
 
     private fun overlap(own: Session, w: WatchWorkout): Long =
         (minOf(own.startedAt + own.durationSec * 1000, w.end) - maxOf(own.startedAt, w.start)).coerceAtLeast(0)
+
+    /** Läufe gelten schon bei kurzer Überschneidung als gleich, alles andere, wenn das kürzere zur Hälfte im längeren liegt. */
+    private fun same(own: Session, w: WatchWorkout): Boolean {
+        val common = overlap(own, w)
+        if (common <= 0) return false
+        return (own.kind == SessionKind.LAUF && w.run) || common * 2 >= minOf(own.durationSec * 1000, w.end - w.start)
+    }
 
     private fun covers(own: Session, w: WatchWorkout): Boolean = own.durationSec > 0 && overlap(own, w) >= own.durationSec * 500
 }

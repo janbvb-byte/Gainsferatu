@@ -157,7 +157,14 @@ data class LoggedExercise(
     val workSets: List<LoggedSet> get() = sets.filter { it.kind == SetKind.ARBEIT && !it.failed }
 }
 
-enum class SessionKind { KRAFT, HIIT, LAUF }
+enum class SessionKind {
+    KRAFT,
+    HIIT,
+    LAUF,
+
+    /** Training, das nur die Uhr aufgezeichnet hat. Es hat keine Sätze und zählt deshalb nicht für Steigerung und Deload. */
+    UHR,
+}
 
 @Serializable
 data class Session(
@@ -382,6 +389,6 @@ data class Backup(
 ) {
     companion object {
         const val APP = "gainsferatu"
-        const val VERSION = 4
+        const val VERSION = 5
     }
 }

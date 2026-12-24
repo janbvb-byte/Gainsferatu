@@ -47,6 +47,7 @@ import de.gainsferatu.app.domain.Alternatives
 import de.gainsferatu.app.domain.Coach
 import de.gainsferatu.app.domain.ExerciseMatcher
 import de.gainsferatu.app.domain.HealthMerge
+import de.gainsferatu.app.domain.HealthSnapshot
 import de.gainsferatu.app.domain.Match
 import de.gainsferatu.app.domain.PlanImport
 import de.gainsferatu.app.domain.PlanImportException
@@ -922,10 +923,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 health = state
                 if (state == HealthState.VERBUNDEN) {
                     val snapshot = gateway.read(SYNC_DAYS)
+                    val before = data.sessions.map { it.id }.toSet()
                     val merged = HealthMerge.apply(data, snapshot)
                     if (merged != data) update { merged }
                     lastSync = now()
-                    if (force) message = Message("Mit Health Connect abgeglichen")
+                    if (force) message = Message(syncResult(snapshot, before))
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -936,6 +938,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } finally {
                 syncing = false
             }
+        }
+    }
+
+    private fun syncResult(snapshot: HealthSnapshot, before: Set<String>): String {
+        val new = data.sessions.count { it.id !in before }
+        return when {
+            !snapshot.mayReadWorkouts -> "Der Zugriff auf Trainings fehlt. Tipp auf Zugriff und erlaube „Training“."
+            new == 1 -> "Abgeglichen, 1 neues Training"
+            new > 1 -> "Abgeglichen, $new neue Trainings"
+            snapshot.workouts.isEmpty() -> "Abgeglichen. In Health Connect liegt noch kein Training."
+            else -> "Abgeglichen, nichts Neues"
         }
     }
 

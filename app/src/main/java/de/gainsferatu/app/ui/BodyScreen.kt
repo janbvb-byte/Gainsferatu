@@ -160,7 +160,7 @@ private fun Connection(vm: AppViewModel, onConnect: () -> Unit) = Card {
         when (vm.health) {
             HealthState.VERBUNDEN -> {
                 Heading("Mit Health Connect verbunden")
-                T("Kommt nichts an? Öffne auf dem Handy Samsung Health, dort Einstellungen und Health Connect, und erlaube das Teilen.", size = 14.sp, color = C.Leise)
+                T("Fehlt ein Training? Öffne auf dem Handy Samsung Health, dort Einstellungen und Health Connect, und erlaube das Teilen. Danach hier auf Abgleichen drücken.", size = 14.sp, color = C.Leise)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SmallButton(if (vm.syncing) "Läuft …" else "Abgleichen", Modifier.weight(1f)) { vm.syncHealth(force = true) }
                     SmallButton("Zugriff", Modifier.weight(1f), onClick = onConnect)
@@ -172,7 +172,7 @@ private fun Connection(vm: AppViewModel, onConnect: () -> Unit) = Card {
                     LineIcon(Icons.WATCH)
                     Heading("Uhr verbinden")
                 }
-                T("Schritte, Verbrauch, Läufe, Puls, Gewicht und Körperfett kommen dann von selbst, über Samsung Health und Health Connect.", size = 15.sp, color = C.Leise)
+                T("Trainings, Schritte, Verbrauch, Puls, Gewicht und Körperfett kommen dann von selbst, über Samsung Health und Health Connect.", size = 15.sp, color = C.Leise)
                 SmallButton(if (vm.health == HealthState.UPDATE) "Health Connect aktualisieren" else "Mit Health Connect verbinden", Modifier.fillMaxWidth(), color = C.Text, textColor = C.Nacht, onClick = onConnect)
             }
         }

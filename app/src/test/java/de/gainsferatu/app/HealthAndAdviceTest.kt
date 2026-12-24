@@ -23,6 +23,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import androidx.health.connect.client.records.ExerciseSessionRecord
+import de.gainsferatu.app.health.WorkoutTypes
 import org.junit.Test
 import java.time.LocalDate
 
@@ -76,6 +78,44 @@ class HealthAndAdviceTest {
         assertEquals(118, push.avgPulse)
         assertEquals(10.0, merged.sessions.first { it.id == "hc-2" }.distanceKm!!, 0.0)
         assertNull(merged.sessions.firstOrNull { it.id == "hc-3" })
+    }
+
+    @Test
+    fun `Training, das nur die Uhr kennt, kommt dazu und verschwindet, sobald es in der App steht`() {
+        val watch = WatchWorkout("k", now - 2 * hour, now - hour, false, Source.UHR, kcal = 380, avgPulse = 121, maxPulse = 160, title = "Krafttraining")
+        val walk = WatchWorkout("w", now - 5 * hour, now - 5 * hour + 600_000, false, Source.UHR, title = "Gehen", casual = true)
+        val s = snapshot(listOf(watch, walk))
+        val alone = HealthMerge.apply(AppData(), s)
+        val imported = alone.sessions.single()
+        assertEquals(SessionKind.UHR, imported.kind)
+        assertEquals("Krafttraining", imported.title)
+        assertEquals(3600L, imported.durationSec)
+        assertEquals(380, imported.kcal)
+        assertEquals(alone, HealthMerge.apply(alone, s))
+        // Dieselbe Einheit mit Sätzen aus der App: nur noch ein Eintrag, mit den Werten der Uhr.
+        val own = Session("eigen", title = "Push", startedAt = now - 2 * hour + 120_000, durationSec = 3300)
+        val both = HealthMerge.apply(alone.copy(sessions = alone.sessions + own), s)
+        assertEquals("eigen", both.sessions.single().id)
+        assertEquals(380, both.sessions.single().kcal)
+        // Zwei kurze Aufzeichnungen während einer Einheit sind keine weiteren Trainings.
+        val parts = snapshot(listOf(watch.copy(id = "a", end = now - 100 * 60_000), watch.copy(id = "b", start = now - 90 * 60_000)))
+        assertEquals(listOf("eigen"), HealthMerge.apply(AppData(sessions = listOf(own)), parts).sessions.map { it.id })
+        // Gelöscht bleibt gelöscht.
+        assertTrue(HealthMerge.apply(AppData(ignoredImports = setOf("hc-k")), s).sessions.isEmpty())
+    }
+
+    @Test
+    fun `Kurze Spaziergaenge der Uhr zaehlen nicht als Training`() {
+        val walking = ExerciseSessionRecord.EXERCISE_TYPE_WALKING
+        assertTrue(WorkoutTypes.casual(walking, false, 12))
+        assertTrue(WorkoutTypes.casual(walking, true, 40))
+        assertEquals(false, WorkoutTypes.casual(walking, false, 40))
+        assertEquals(false, WorkoutTypes.casual(ExerciseSessionRecord.EXERCISE_TYPE_STRENGTH_TRAINING, true, 5))
+        assertEquals("Krafttraining", WorkoutTypes.title(ExerciseSessionRecord.EXERCISE_TYPE_STRENGTH_TRAINING))
+        val other = ExerciseSessionRecord.EXERCISE_TYPE_OTHER_WORKOUT
+        assertEquals("Anderes Training", WorkoutTypes.title(other))
+        assertEquals("Box-HIIT", WorkoutTypes.title(other, "Box-HIIT"))
+        assertEquals(false, WorkoutTypes.casual(other, true, 10))
     }
 
     private fun session(daysAgo: Long, id: String, kg: Double, reps: Int, rpe: Int = 8) = Session(
