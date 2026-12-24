@@ -53,7 +53,7 @@ object ExerciseImages {
 
 /** Kachel für Listen. Ohne Zeichnung bleibt es beim Muskelbild. */
 @Composable
-fun ExercisePicture(exercise: Exercise, size: Dp = 72.dp) {
+fun ExercisePicture(exercise: Exercise, size: Dp = 72.dp, inset: Dp = 4.dp) {
     val context = LocalContext.current
     val image = remember(exercise.id) {
         ExerciseImages.load(context, exercise.id, 2, small = true) ?: ExerciseImages.load(context, exercise.id, 1, small = true)
@@ -62,7 +62,7 @@ fun ExercisePicture(exercise: Exercise, size: Dp = 72.dp) {
         ExerciseThumb(exercise, size)
     } else {
         Box(Modifier.size(size).clip(RoundedCornerShape(14.dp)).background(C.Knopf), Alignment.Center) {
-            Image(image, null, Modifier.size(size - 8.dp))
+            Image(image, null, Modifier.size(size - inset * 2))
         }
     }
 }

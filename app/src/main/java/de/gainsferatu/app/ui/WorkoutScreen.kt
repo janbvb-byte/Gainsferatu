@@ -172,7 +172,7 @@ private fun ExerciseStrip(vm: AppViewModel, s: ActiveSession) {
                         },
                     Alignment.Center,
                 ) {
-                    Box(Modifier.alpha(if (on) 1f else 0.55f)) { ExerciseThumb(exercise) }
+                    Box(Modifier.alpha(if (on) 1f else 0.75f)) { ExercisePicture(exercise, 50.dp, inset = 2.dp) }
                     if (item.done) {
                         Box(
                             Modifier.align(Alignment.BottomEnd).padding(3.dp).size(18.dp).clip(CircleShape).background(C.Text),
