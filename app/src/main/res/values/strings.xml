@@ -2,4 +2,5 @@
 <resources>
     <string name="app_name">Gainsferatu</string>
     <string name="plan_importieren">Plan importieren</string>
+    <string name="datei_importieren">Importieren</string>
 </resources>

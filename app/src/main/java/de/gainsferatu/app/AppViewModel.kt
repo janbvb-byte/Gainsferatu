@@ -45,6 +45,7 @@ import de.gainsferatu.app.data.Today
 import de.gainsferatu.app.data.newId
 import de.gainsferatu.app.data.possibleWith
 import de.gainsferatu.app.domain.Advice
+import de.gainsferatu.app.domain.AlphaHistory
 import de.gainsferatu.app.domain.AlphaProgression
 import de.gainsferatu.app.domain.Alternatives
 import de.gainsferatu.app.domain.Coach
@@ -53,10 +54,14 @@ import de.gainsferatu.app.domain.ExerciseMatcher
 import de.gainsferatu.app.domain.HealthMerge
 import de.gainsferatu.app.domain.HealthFeed
 import de.gainsferatu.app.domain.HealthSnapshot
+import de.gainsferatu.app.domain.HistoryImport
+import de.gainsferatu.app.domain.HistorySpan
 import de.gainsferatu.app.domain.Match
 import de.gainsferatu.app.domain.PlanImport
 import de.gainsferatu.app.domain.PlanImportException
+import de.gainsferatu.app.domain.RawHistory
 import de.gainsferatu.app.domain.RawItem
+import de.gainsferatu.app.domain.RawName
 import de.gainsferatu.app.domain.Rules
 import de.gainsferatu.app.domain.Spoken
 import de.gainsferatu.app.domain.TrainingStats
@@ -85,6 +90,12 @@ data class ImportDay(val name: String, val lines: List<ImportLine>)
 
 /** Vorschau eines gelesenen Plans, bis er gespeichert wird. */
 data class ImportDraft(val name: String, val days: List<ImportDay>, val notes: List<String>, val standard: Boolean = true)
+
+/** Eine Übung aus fremden Trainings mit der Übung, der sie zugeordnet ist. */
+data class HistoryLine(val name: RawName, val match: Match, val include: Boolean = true)
+
+/** Vorschau fremder Trainings, bis sie übernommen werden. */
+data class HistoryDraft(val raw: RawHistory, val lines: List<HistoryLine>, val span: HistorySpan = HistorySpan.MONAT)
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val store = Store(app.filesDir)
@@ -989,8 +1000,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var importError by mutableStateOf<String?>(null)
 
-    /** Zeile der Vorschau, der gerade eine Übung aus der Bibliothek zugeordnet wird. */
-    private var assignTo: Pair<Int, Int>? = null
+    /** Nimmt die Übung an, die gerade in der Bibliothek zum Zuordnen gewählt wird. */
+    private var onAssign: ((Exercise) -> Unit)? = null
 
     fun openImport(text: String = "") {
         importDraft = null
@@ -1032,13 +1043,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun chooseImport(day: Int, line: Int) {
-        assignTo = day to line
+        onAssign = { e -> editImport(day, line) { it.copy(match = Match(e, true)) } }
         open(Screen.Library(LibraryMode.ZUORDNEN))
     }
 
     fun assignImport(exercise: Exercise) {
-        val (day, line) = assignTo ?: return
-        editImport(day, line) { it.copy(match = Match(exercise, true)) }
+        onAssign?.invoke(exercise)
+        onAssign = null
     }
 
     fun editImport(day: Int, line: Int, change: (ImportLine) -> ImportLine) {
@@ -1083,6 +1094,83 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             open(Screen.Plans)
         }
         message = Message("${plan.name} ist gespeichert")
+    }
+
+    // ---- Trainings aus einer anderen App ----
+
+    var historyDraft by mutableStateOf<HistoryDraft?>(null)
+
+    fun openHistory() {
+        historyDraft = null
+        importError = null
+        if (screen != Screen.HistoryImport) open(Screen.HistoryImport)
+    }
+
+    /** Eine Datei kann einen Plan oder die Trainings aus Alpha Progression enthalten. */
+    fun readFile(text: String) {
+        if (importing) return
+        if (AlphaHistory.matches(text)) {
+            openHistory()
+            readHistory(text)
+        } else if (screen == Screen.HistoryImport) {
+            importError = "Das ist nicht die richtige Datei. Wähl beim Export in Alpha Progression Workouts."
+        } else {
+            if (screen !is Screen.PlanImport) openImport()
+            readPlan(text)
+        }
+    }
+
+    private fun readHistory(text: String) {
+        importing = true
+        viewModelScope.launch {
+            try {
+                val custom = data.customExercises
+                historyDraft = withContext(Dispatchers.Default) {
+                    val raw = AlphaHistory.parse(text)
+                    val names = raw.sessions.flatMap { s -> s.exercises.map { it.name } }.distinct()
+                    HistoryDraft(raw, names.map { HistoryLine(it, ExerciseMatcher.match(it.name, it.equipment, custom)) })
+                }
+            } catch (e: PlanImportException) {
+                importError = e.message
+            } finally {
+                importing = false
+            }
+        }
+    }
+
+    fun chooseHistory(name: RawName) {
+        onAssign = { e -> editHistory(name) { it.copy(match = Match(e, true)) } }
+        open(Screen.Library(LibraryMode.ZUORDNEN))
+    }
+
+    fun editHistory(name: RawName, change: (HistoryLine) -> HistoryLine) {
+        val draft = historyDraft ?: return
+        historyDraft = draft.copy(lines = draft.lines.map { if (it.name == name) change(it) else it })
+    }
+
+    fun saveHistory() {
+        val draft = historyDraft ?: return
+        val sessions = HistoryImport.fresh(data, draft.raw, draft.span, LocalDate.now())
+        val used = sessions.flatMap { s -> s.exercises.map { it.name } }.toSet()
+        val customBefore = data.customExercises.map { it.id }.toSet()
+        val created = mutableMapOf<Pair<String, Equipment>, Exercise>()
+        val ids = draft.lines.filter { it.include && it.name in used }.associate { l ->
+            val found = l.match.exercise
+            l.name to (if (l.match.isNew) created.getOrPut(found.name to found.equipment) { saveExercise(found) } else found).id
+        }
+        val result = HistoryImport.apply(data, sessions, ids)
+        update { result.data }
+        val newExercises = created.values.map { it.id }.toSet() - customBefore
+        historyDraft = null
+        tab(Screen.Statistics)
+        message = Message(if (result.added.size == 1) "1 Einheit übernommen" else "${result.added.size} Einheiten übernommen", "Rückgängig") {
+            update { d ->
+                d.copy(
+                    sessions = d.sessions.filter { it.id !in result.added } + result.replaced,
+                    customExercises = d.customExercises.filter { it.id !in newExercises },
+                )
+            }
+        }
     }
 
     // ---- Handywechsel ----

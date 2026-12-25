@@ -60,6 +60,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.IntentCompat
 import androidx.core.net.toUri
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.PermissionController
@@ -90,11 +91,15 @@ class MainActivity : ComponentActivity() {
         openShared(intent)
     }
 
-    /** Ein aus einer anderen App geteilter Plan öffnet gleich den Import. */
+    /** Was eine andere App teilt, öffnet gleich den passenden Import: ein Plan als Text oder eine Datei. */
     private fun openShared(intent: Intent) {
         if (intent.action != Intent.ACTION_SEND) return
-        val text = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return
-        vm.openImport(text)
+        val file = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.takeIf { it.scheme == "content" }
+        if (file != null) {
+            openFile(vm, this, file)
+        } else {
+            vm.openImport(intent.getStringExtra(Intent.EXTRA_TEXT) ?: return)
+        }
     }
 
     override fun onStart() {
@@ -126,8 +131,7 @@ fun App(vm: AppViewModel, activity: ComponentActivity) {
         if (vm.health == HealthState.UPDATE) openHealthConnectStore(activity) else askHealth.launch(HealthConnect.PERMISSIONS)
     }
     val pickPlan = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        val text = uri?.let { read(activity, it) }
-        if (text != null) vm.readPlan(text) else if (uri != null) vm.importError = "Die Datei lässt sich nicht lesen."
+        if (uri != null) openFile(vm, activity, uri)
     }
     val fileName = "gainsferatu-${LocalDate.now()}.json"
     val screen = vm.screen
@@ -166,6 +170,7 @@ fun App(vm: AppViewModel, activity: ComponentActivity) {
                         Screen.BodyData -> BodyDataScreen(vm)
                         is Screen.Measure -> MeasureScreen(vm, screen.id)
                         is Screen.PlanImport -> PlanImportScreen(vm, screen.text) { pickPlan.launch(arrayOf("*/*")) }
+                        Screen.HistoryImport -> HistoryImportScreen(vm) { pickPlan.launch(arrayOf("*/*")) }
                         Screen.Plans -> PlansScreen(vm)
                         Screen.PlanEdit -> PlanEditScreen(vm)
                         is Screen.DayEdit -> DayEditScreen(vm, screen.dayId)
@@ -217,6 +222,15 @@ private fun write(activity: ComponentActivity, uri: Uri, text: String): Boolean 
 }
 
 /** Liest eine Textdatei. Excel speichert CSV auf Deutsch oft nicht als UTF-8, sondern als Windows-1252. */
+private fun openFile(vm: AppViewModel, activity: ComponentActivity, uri: Uri) {
+    val text = read(activity, uri)
+    when {
+        text != null -> vm.readFile(text)
+        vm.screen is Screen.PlanImport || vm.screen == Screen.HistoryImport -> vm.importError = "Die Datei lässt sich nicht lesen."
+        else -> vm.message = Message("Die Datei lässt sich nicht lesen.")
+    }
+}
+
 private fun read(activity: ComponentActivity, uri: Uri): String? = try {
     activity.contentResolver.openInputStream(uri)?.use { it.readBytes() }?.let { bytes ->
         val text = bytes.decodeToString()

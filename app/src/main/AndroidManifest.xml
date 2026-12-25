@@ -55,6 +55,14 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
+            <!-- Trainings oder Plan als Datei teilen. -->
+            <intent-filter android:label="@string/datei_importieren">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/csv" />
+                <data android:mimeType="text/comma-separated-values" />
+                <data android:mimeType="application/csv" />
+            </intent-filter>
         </activity>
 
         <!-- Health Connect öffnet diese Seite, wenn du wissen willst, wofür die Daten gebraucht werden. -->

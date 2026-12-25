@@ -29,6 +29,7 @@ sealed class Screen(val title: String) {
     data class Measure(val id: String? = null) : Screen("Messung")
     data object Plans : Screen("Pläne")
     data class PlanImport(val text: String = "") : Screen("Plan importieren")
+    data object HistoryImport : Screen("Trainings übernehmen")
     data object PlanEdit : Screen("Plan bearbeiten")
     data class DayEdit(val dayId: String) : Screen("Trainingstag bearbeiten")
     data class Library(val mode: LibraryMode, val dayId: String? = null) : Screen("Übungen")

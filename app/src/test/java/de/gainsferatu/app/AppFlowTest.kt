@@ -1077,6 +1077,44 @@ class AppFlowTest {
     }
 
     @Test
+    fun `Fremde Trainings pruefen, uebernehmen und zuruecknehmen`() {
+        val today = LocalDate.now()
+        val names = listOf("Bankdrücken · Langhantel", "Kniebeugen · Langhantel", "Latzug · Kabelzug", "Zottman Superdings · Kurzhanteln")
+        val file = listOf(3L, 10L, 17L, 60L).joinToString("\n\n") { ago ->
+            "\"Ganzkörper · Tag 1 · Woche 1 · Plan\";\"${today.minusDays(ago)} 18:00 Uhr\";\"1 Std.\"\n" +
+                names.withIndex().joinToString("\n") { (i, n) -> "\"${i + 1}. $n · 8 Wdh\"\n#;KG;WDH\n1;60;8\n2;60;8\n3;0;8" }
+        }
+        val before = vm.data
+        rule.runOnUiThread { vm.open(Screen.Options) }
+        rule.onNodeWithText("Trainings übernehmen").performScrollTo().performClick()
+        rule.runOnUiThread { vm.readFile("Bankdrücken 3 x 8") }
+        rule.onNodeWithText("Das ist nicht die richtige Datei", substring = true).assertIsDisplayed()
+        shot("35a-trainings-datei")
+        rule.runOnUiThread { vm.readFile(file) }
+        rule.waitUntil(5_000) { vm.historyDraft != null }
+        rule.onNodeWithText("3 Einheiten übernehmen").assertIsDisplayed()
+        shot("36-trainings-uebernehmen")
+        tap("3 Monate")
+        rule.onNodeWithText("4 Einheiten übernehmen").assertIsDisplayed()
+        tapCard("Zottman Superdings")
+        shot("37-trainings-uebung")
+        tap("Nicht übernehmen")
+        tap("4 Einheiten übernehmen")
+        rule.waitForIdle()
+        assertEquals(4, vm.data.sessions.size - before.sessions.size)
+        assertEquals(before.customExercises, vm.data.customExercises)
+        assertEquals("bankdruecken", vm.data.sessions.last().exercises.first().exerciseId)
+        shot("38-trainings-uebernommen")
+        rule.runOnUiThread { vm.readFile(file) }
+        rule.waitUntil(5_000) { vm.historyDraft != null }
+        rule.onNodeWithText("Nichts zu übernehmen").assertIsDisplayed()
+        rule.runOnUiThread { vm.back() }
+        tap("Rückgängig")
+        rule.waitForIdle()
+        assertEquals(before.sessions, vm.data.sessions)
+    }
+
+    @Test
     fun `Empfehlungen uebernehmen und im Training vorausgefuellt sehen`() {
         load()
         rule.runOnUiThread { vm.tab(Screen.Statistics) }

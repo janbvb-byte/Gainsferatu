@@ -40,6 +40,13 @@ fun OptionsScreen(vm: AppViewModel, onExport: () -> Unit, onSaveFile: () -> Unit
                 SmallButton("Plan importieren", Modifier.fillMaxWidth(), Icons.IMPORT) { vm.openImport() }
             }
         }
+        Card {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Heading("Bisherige Trainings übernehmen")
+                T("Sätze, Gewichte und Wiederholungen aus Alpha Progression. Du wählst den Zeitraum.", size = 15.sp, color = C.Leise)
+                SmallButton("Trainings übernehmen", Modifier.fillMaxWidth(), Icons.IMPORT) { vm.openHistory() }
+            }
+        }
         Card(onClick = { vm.open(Screen.Coach) }) {
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {

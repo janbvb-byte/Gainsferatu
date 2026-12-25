@@ -25,7 +25,7 @@ object ExerciseMatcher {
         move("liegestuetz", "liegestütz|liegestütze|push up|push ups|pushups"),
         move("liegestuetz_eng", "enger liegestütz|enge liegestütze|diamond push ups|close grip push ups"),
         move("pike_liegestuetz", "pike liegestütz|pike push ups"),
-        move("dips", "dips|dip|chest dips|barrenstütz|triceps dips"),
+        move("dips", "dips|dip|dips mit unterstützung|chest dips|barrenstütz|triceps dips"),
         move("bankdips", "bankdips|bench dips"),
         move("schulterdruecken_lh schulterdruecken_kh schulterpresse", "schulterdrücken|schulterpresse|shoulder press|seated shoulder press|standing shoulder press|overhead press|military press|schulterdrücken sitzend|schulterdrücken im sitzen|schulterdrücken im stehen|schulterdrücken stehend|überkopfdrücken"),
         move("arnold_press", "arnold press|arnold presses|arnolddrücken"),
@@ -36,7 +36,7 @@ object ExerciseMatcher {
         move("face_pull", "face pull|face pulls"),
         move("rudern_aufrecht", "aufrechtes rudern|rudern aufrecht|upright row|upright rows"),
         move("shrugs shrugs_lh", "shrugs|shrug|schulterheben|nackenheben|nackenziehen"),
-        move("klimmzug", "klimmzüge|klimmzug|pull up|pull ups|pullups|wide grip pull ups"),
+        move("klimmzug", "klimmzüge|klimmzug|klimmzüge mit unterstützung|klimmzüge mit unterstützung weit mit obergriff|klimmzüge weit mit obergriff|pull up|pull ups|pullups|wide grip pull ups"),
         move("chin_up", "klimmzüge im untergriff|klimmzüge untergriff|chin up|chin ups|chinups"),
         move("latzug", "latzug|latziehen|lat pulldown|lat pulldowns|pulldown|pulldowns|latzug breit|latzug zur brust"),
         move("latzug_eng", "latzug eng|enger latzug|close grip lat pulldown|close grip pulldowns|lat pulldowns with narrow grip"),
@@ -56,7 +56,7 @@ object ExerciseMatcher {
         move("schraegbank_curls", "schrägbankcurls|schrägbank curls|curls schrägbank|incline curl|incline curls|incline biceps curls"),
         move("hammercurls", "hammercurls|hammer curls|hammer curl"),
         move("scottcurls", "scottcurls|scott curls|preacher curl|preacher curls"),
-        move("konzentrationscurls", "konzentrationscurls|concentration curls"),
+        move("konzentrationscurls", "konzentrationscurls|konzentrations curls|concentration curls"),
         move("handgelenkcurls", "handgelenkcurls|unterarmcurls|wrist curls"),
         move("farmers_walk", "farmers walk|farmers carry"),
         move("trizeps_kabel", "trizepsdrücken|trizepsdrücken am kabel|tricep pushdown|triceps pushdown|triceps pushdowns|trizepsdrücken stehend"),
@@ -72,7 +72,7 @@ object ExerciseMatcher {
         move("beinpresse", "beinpresse|leg press|leg presses|beinpressen"),
         move("beinstrecker", "beinstrecker|leg extension|leg extensions|beinstrecken"),
         move("bulgarische", "bulgarische kniebeuge|bulgarische kniebeugen|bulgarian split squat|bulgarian split squats|bulgarian squats"),
-        move("ausfallschritt ausfallschritt_kg", "ausfallschritt|ausfallschritte|lunge|lunges|walking lunges|split squats"),
+        move("ausfallschritt ausfallschritt_kg", "ausfallschritt|ausfallschritte|ausfallschritte nach hinten|ausfallschritte nach vorne|lunge|lunges|walking lunges|split squats"),
         move("kniebeugensprung", "kniebeugensprung|kniebeugensprünge|sprungkniebeugen|squat jump|squat jumps|jump squat|jump squats"),
         move("sissy_squat", "sissy squat|sissy squats|sissy kniebeugen"),
         move("beinbeuger_liegend", "beinbeuger|beinbeuger liegend|leg curl|leg curls|lying leg curl|lying leg curls"),
@@ -162,12 +162,19 @@ object ExerciseMatcher {
         // "Maschine" oder "Körpergewicht" steht in anderen Apps oft nur als Platzhalter.
         val vague = wanted == Equipment.GERAET || wanted == Equipment.KOERPERGEWICHT
         if (options.size == 1 && vague) return Match(base, certain)
-        val title = "${base.name.substringBefore(" am Kabel")} (${wanted.label})"
-        custom.firstOrNull { it.name == title }?.let { return Match(it, certain) }
+        val title = "${base.name.substringBefore(" am Kabel").removeSuffix(" Kurzhantel").removeSuffix(" Langhantel")} (${wanted.label})"
+        // So hießen sie bis 0.8.1. Schon angelegte Übungen sollen weiter gefunden werden.
+        val before = "${base.name.substringBefore(" am Kabel")} (${wanted.label})"
+        custom.firstOrNull { it.name == title || it.name == before }?.let { return Match(it, certain) }
         return Match(base.copy(id = "", name = title, equipment = wanted, custom = true, spotter = base.spotter && wanted == Equipment.LANGHANTEL), certain)
     }
 
     private val muscleWords = listOf(
+        "unterarm" to Muscle.UNTERARM,
+        "rudern|klimm|latz|ueberzueg" to Muscle.LAT,
+        "seitheben" to Muscle.SCHULTER,
+        "beinbeug" to Muscle.BEINBEUGER,
+        "kreuzheben" to Muscle.GESAESS,
         "brust|chest|bench|bank" to Muscle.BRUST,
         "trizeps|tricep" to Muscle.TRIZEPS,
         "bizeps|bicep|curl" to Muscle.BIZEPS,
