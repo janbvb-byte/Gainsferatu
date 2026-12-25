@@ -90,6 +90,19 @@
             android:name=".RestAlarmReceiver"
             android:exported="false" />
 
+        <!-- Eingaben von der Uhr. Google Play-Dienste stellen sie nur von der eigenen Uhr-App zu. -->
+        <service
+            android:name=".WatchCommandService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
+                <data
+                    android:host="*"
+                    android:pathPrefix="/gainsferatu/befehl"
+                    android:scheme="wear" />
+            </intent-filter>
+        </service>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.files"

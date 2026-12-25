@@ -22,10 +22,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: gainsferatu-apk
-          path: app/build/outputs/apk/release/*.apk
+          path: "*/build/outputs/apk/release/*.apk"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: screenshots
-          path: app/build/screenshots
+          path: "*/build/screenshots"
           if-no-files-found: ignore
