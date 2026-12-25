@@ -28,7 +28,6 @@ import de.gainsferatu.app.data.Cycle
 import de.gainsferatu.app.data.CardKind
 import de.gainsferatu.app.data.Backup
 import de.gainsferatu.app.data.BackupCodec
-import de.gainsferatu.app.data.Band
 import de.gainsferatu.app.data.CoachLevel
 import de.gainsferatu.app.data.DayStat
 import de.gainsferatu.app.data.Equipment
@@ -997,7 +996,49 @@ class AppFlowTest {
     fun `Vorschlaege auf schmalem Handy`() = proposals("84")
 
     @Test
-    fun `Banduebung mit Staerke statt Kilogramm`() {
+    fun `In der Pause steht schon die naechste Uebung da`() {
+        load()
+        startFirst()
+        rule.runOnUiThread {
+            repeat(3) { vm.finishSet(SetState.FERTIG); vm.continueAfterRest() }
+            assertEquals(0, vm.running.session!!.current)
+            vm.finishSet(SetState.FERTIG)
+            if (vm.running.session!!.say?.kind?.proposal == true) vm.answer(false)
+        }
+        rule.waitForIdle()
+        assertEquals(1, vm.running.session!!.current)
+        assertNotNull(vm.running.session!!.restEndsAt)
+        shot("89-pause-naechste")
+        rule.runOnUiThread { vm.continueAfterRest() }
+        assertEquals(1, vm.running.session!!.current)
+        assertNull(vm.running.session!!.restEndsAt)
+    }
+
+    @Test
+    fun `Pausen, 10RM und Toene einstellen`() {
+        load()
+        rule.runOnUiThread { vm.open(Screen.Options) }
+        rule.onNodeWithText("Pause").performScrollTo()
+        shot("90-einstellungen-pause")
+        rule.onNodeWithText("10RM").performScrollTo().performClick()
+        rule.onNodeWithText("Stumm").performScrollTo().performClick()
+        rule.waitForIdle()
+        shot("91-einstellungen-toene")
+        assertTrue(Sounds.muted(app))
+        var ended = false
+        Sounds.play(app, Sound.PAUSE_ENDE) { ended = true }
+        assertTrue(ended)
+        rule.runOnUiThread { vm.mute(false); vm.tab(Screen.Training) }
+        startFirst()
+        rule.waitForIdle()
+        rule.onAllNodesWithText("10RM").onFirst().assertIsDisplayed()
+        shot("92-training-10rm")
+        assertEquals(150, vm.running.session!!.items[0].restSec)
+        assertEquals(90, vm.running.session!!.items[3].restSec)
+    }
+
+    @Test
+    fun `Banduebung mit Kilogramm`() {
         rule.runOnUiThread {
             val day = PlanDay(name = "Band", items = listOf(PlanItem(exerciseId = "band_seitheben", repMin = 12, repMax = 15), PlanItem(exerciseId = "band_row")))
             val plan = Plan(name = "Band", days = listOf(day))
@@ -1006,15 +1047,13 @@ class AppFlowTest {
         startFirst()
         rule.waitForIdle()
         shot("85-band")
-        tapIcon("Bandstärke erhöhen")
-        assertEquals(Band.SCHWER, vm.running.session!!.items[0].sets[0].band)
-        tapIcon("Bandstärke verringern")
+        repeat(4) { tapIcon("Gewicht erhöhen") }
         tap("Satz 1 fertig")
         shot("86-band-pause")
         rule.runOnUiThread { vm.finishSession() }
         rule.waitForIdle()
         shot("87-band-abschluss")
-        assertEquals(Band.MITTEL, vm.data.sessions.single().exercises.single().sets.single().band)
+        assertEquals(10.0, vm.data.sessions.single().exercises.single().sets.single().kg, 0.0)
         rule.runOnUiThread { vm.open(Screen.ExerciseInfo("band_seitheben", history = true)) }
         shot("88-band-verlauf")
     }
@@ -1050,6 +1089,9 @@ class AppFlowTest {
         assertNull(vm.running.session!!.restEndsAt)
         tap("Satz 1 fertig")
         assertNotNull(vm.running.session!!.restEndsAt)
+        // Schon in der Pause steht die nächste Übung da.
+        assertEquals(5, vm.running.session!!.current)
+        shot("33b-supersatz-pause")
         tap("Weiter")
         assertEquals(5, vm.running.session!!.current)
         repeat(4) { rule.runOnUiThread { vm.finishSet(SetState.FERTIG); vm.continueAfterRest() } }

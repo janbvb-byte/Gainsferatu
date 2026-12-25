@@ -4,6 +4,7 @@ import de.gainsferatu.app.data.AppData
 import de.gainsferatu.app.data.CardKind
 import de.gainsferatu.app.data.Metric
 import de.gainsferatu.app.data.Muscle
+import de.gainsferatu.app.data.label
 import de.gainsferatu.app.data.StatCard
 import de.gainsferatu.app.data.StatSpan
 import de.gainsferatu.app.domain.BodyTrend
@@ -105,12 +106,12 @@ private fun oneDigitUnder(v: Double) = if (v < 10) oneDigit(v) else "${v.roundTo
 
 internal fun content(data: AppData, card: StatCard, span: StatSpan, today: LocalDate): StatContent {
     val metric = card.metric
-    val text = { v: Double -> metricText(metric, v) }
+    val text = { v: Double -> metricText(metric, if (metric == Metric.EINS_RM) data.settings.repMax.of(v) else v) }
     return when (card.kind) {
         CardKind.UEBUNG -> {
             val exercise = data.exercise(card.ref)
             val values = TrainingStats.exercise(data, card.ref, metric, span, today)
-            val name = if (metric == Metric.WIEDERHOLUNGEN && exercise.timed) "Sekunden" else metric.label
+            val name = if (metric == Metric.WIEDERHOLUNGEN && exercise.timed) "Sekunden" else metric.label(data.settings)
             if (metric == Metric.SAETZE) {
                 val week = if (span == StatSpan.JAHR) TrainingStats.exercise(data, card.ref, metric, StatSpan.WOCHEN, today) else values
                 StatContent(exercise.name, name, values, bars = true, goal = false, text(week.last().value ?: 0.0).takeIf { values.any { v -> v.value != null } || week.last().value != null }, "diese Woche", "", text)

@@ -104,7 +104,7 @@ fun SessionInfoScreen(vm: AppViewModel, id: String) {
             val exercise = vm.data.exercise(log.exerciseId)
             Card(onClick = { vm.open(Screen.ExerciseInfo(exercise.id, history = true)) }) {
                 T(exercise.name, Modifier.padding(bottom = 8.dp), 17.sp, weight = FontWeight.SemiBold)
-                SetTable(log, exercise)
+                SetTable(log, exercise, vm.data.settings.repMax)
             }
         }
     }
@@ -156,7 +156,7 @@ fun SummaryScreen(vm: AppViewModel, screen: Screen.Summary) {
                     if (anyMax) {
                         Row(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.spacedBy(12.dp)) {
                             T("Bester Satz", Modifier.weight(1f), 13.sp, C.Leise)
-                            T("1RM", Modifier.width(56.dp), 13.sp, C.Leise, align = TextAlign.End)
+                            T(vm.data.settings.repMax.label, Modifier.width(56.dp), 13.sp, C.Leise, align = TextAlign.End)
                         }
                     }
                     done.forEach { log ->
@@ -173,7 +173,7 @@ fun SummaryScreen(vm: AppViewModel, screen: Screen.Summary) {
                             Num(best?.let { setText(exercise, it.kg, it.reps, it.band) } ?: "–", size = 20.sp, color = if (record) C.Text else C.Leise)
                             if (anyMax) {
                                 val max = best?.takeIf { !exercise.timed }?.let(Rules::oneRepMax)
-                                Num(max?.let(::oneDigit) ?: "–", Modifier.width(56.dp), 20.sp, weight = FontWeight.SemiBold, align = TextAlign.End)
+                                Num(max?.let { oneDigit(vm.data.settings.repMax.of(it)) } ?: "–", Modifier.width(56.dp), 20.sp, weight = FontWeight.SemiBold, align = TextAlign.End)
                             }
                         }
                     }

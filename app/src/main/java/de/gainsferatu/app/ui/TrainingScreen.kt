@@ -190,7 +190,7 @@ private fun ExerciseRow(vm: AppViewModel, item: ActiveItem, deload: Boolean, onS
     val exercise = vm.data.exercise(item.exerciseId)
     val first = item.sets.first()
     val known = first.source != AppViewModel.FIRST_TIME
-    val kg = weightText(exercise, first.tipKg ?: first.kg, first.tipBand ?: first.band)
+    val kg = weightText(exercise, first.tipKg ?: first.kg)
     Row(
         Modifier.fillMaxWidth().heightIn(min = 72.dp).clickable { vm.open(Screen.ExerciseInfo(exercise.id)) }.padding(horizontal = 16.dp, vertical = 8.dp),
         Arrangement.spacedBy(16.dp),

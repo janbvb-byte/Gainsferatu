@@ -61,12 +61,11 @@ object WeekAdvice {
         val tip = Rules.suggest(exercise, item.repMin, item.repMax, 0, past, data.settings) ?: return@mapNotNull null
         val kind = when {
             tip.kg < last.kg -> AdviceKind.REDUZIEREN
-            tip.kg > last.kg || tip.reps > last.reps || tip.band != last.band -> AdviceKind.STEIGERN
+            tip.kg > last.kg || tip.reps > last.reps -> AdviceKind.STEIGERN
             else -> AdviceKind.HALTEN
         }
         val change = when {
             kind == AdviceKind.HALTEN -> setText(exercise, last.kg, last.reps, last.band)
-            tip.band != null && tip.band != last.band -> "Band ${last.band?.label} → ${tip.band.label}"
             tip.kg != last.kg -> "${kgText(last.kg)} → ${kgText(tip.kg)} kg"
             else -> "${last.reps} → ${tip.reps} ${exercise.repUnit}"
         }

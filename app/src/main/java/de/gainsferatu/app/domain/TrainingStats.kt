@@ -8,6 +8,7 @@ import de.gainsferatu.app.data.LoggedExercise
 import de.gainsferatu.app.data.LoggedSet
 import de.gainsferatu.app.data.Metric
 import de.gainsferatu.app.data.Muscle
+import de.gainsferatu.app.data.RepMax
 import de.gainsferatu.app.data.Session
 import de.gainsferatu.app.data.SessionKind
 import de.gainsferatu.app.data.SetKind
@@ -39,7 +40,6 @@ data class ExerciseBest(val exercise: Exercise, val set: LoggedSet, val max: Dou
  * Sätze und fehlen deshalb.
  */
 object TrainingStats {
-    private const val TEN_RM = 1.333
     private const val HELPER = 0.5
     private const val MAX_WEEKS_STILL = 3
 
@@ -88,16 +88,18 @@ object TrainingStats {
         }
 
     fun metrics(data: AppData, card: StatCard): List<Metric> = when (card.kind) {
-        CardKind.UEBUNG -> exerciseMetrics(weighted(data, card.ref))
+        CardKind.UEBUNG -> exerciseMetrics(data, card.ref)
         CardKind.MUSKEL -> listOf(Metric.SAETZE, Metric.VOLUMEN, Metric.TRAININGS, Metric.KRAFT)
         CardKind.MUSKELN -> listOf(Metric.SAETZE, Metric.VOLUMEN, Metric.TRAININGS)
         CardKind.TRAINING, CardKind.TRAININGSWERT -> listOf(Metric.TRAININGS, Metric.SAETZE, Metric.VOLUMEN, Metric.ZEIT)
         else -> emptyList()
     }
 
-    fun exerciseMetrics(weighted: Boolean): List<Metric> =
-        if (weighted) {
+    /** Das erste Maß ist das aus den Einstellungen. Steht dort 10RM, wäre das zweite doppelt. */
+    fun exerciseMetrics(data: AppData, id: String): List<Metric> =
+        if (weighted(data, id)) {
             listOf(Metric.EINS_RM, Metric.ZEHN_RM, Metric.GEWICHT, Metric.VOLUMEN, Metric.SAETZE, Metric.WIEDERHOLUNGEN, Metric.RPE)
+                .filter { it != Metric.ZEHN_RM || data.settings.repMax != RepMax.ZEHN }
         } else {
             listOf(Metric.WIEDERHOLUNGEN, Metric.SAETZE, Metric.RPE)
         }
@@ -116,7 +118,7 @@ object TrainingStats {
         val best = sets.filter { it.kind != SetKind.ZUSATZ }
         return when (metric) {
             Metric.EINS_RM -> Rules.bestMax(log)
-            Metric.ZEHN_RM -> Rules.bestMax(log)?.let { it / TEN_RM }
+            Metric.ZEHN_RM -> Rules.bestMax(log)?.let(RepMax.ZEHN::of)
             Metric.GEWICHT -> best.maxOfOrNull { it.kg }?.takeIf { it > 0 }
             Metric.VOLUMEN -> sets.sumOf { it.kg * it.reps }.takeIf { it > 0 }
             Metric.SAETZE -> sets.size.toDouble().takeIf { it > 0 }
@@ -306,7 +308,7 @@ object TrainingStats {
         fun fixed(kind: CardKind, metric: Metric = Metric.SAETZE) = StatCard(kind.name, kind, metric)
         val top = frequent(data, start(StatSpan.WOCHEN, today)).take(2)
         return listOf(fixed(CardKind.TRAINING, Metric.TRAININGS), fixed(CardKind.ZYKLUS), fixed(CardKind.MUSKELN)) +
-            top.map { StatCard("${CardKind.UEBUNG}-$it", CardKind.UEBUNG, exerciseMetrics(weighted(data, it)).first(), it) } +
+            top.map { StatCard("${CardKind.UEBUNG}-$it", CardKind.UEBUNG, exerciseMetrics(data, it).first(), it) } +
             listOf(fixed(CardKind.BESTWERTE), fixed(CardKind.WOCHE))
     }
 

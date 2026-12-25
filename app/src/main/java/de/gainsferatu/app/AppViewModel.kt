@@ -16,7 +16,6 @@ import de.gainsferatu.app.data.ActiveSet
 import de.gainsferatu.app.data.AppData
 import de.gainsferatu.app.data.Backup
 import de.gainsferatu.app.data.BackupCodec
-import de.gainsferatu.app.data.Band
 import de.gainsferatu.app.data.CoachEvent
 import de.gainsferatu.app.data.CoachLevel
 import de.gainsferatu.app.data.Equipment
@@ -71,6 +70,7 @@ import de.gainsferatu.app.health.HealthGateway
 import de.gainsferatu.app.health.HealthState
 import de.gainsferatu.app.ui.LibraryMode
 import de.gainsferatu.app.ui.Screen
+import de.gainsferatu.app.ui.oneDigit
 import de.gainsferatu.app.ui.setText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -171,6 +171,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun update(change: (AppData) -> AppData) {
         data = change(data)
         store.saveData(data)
+    }
+
+    var muted by mutableStateOf(Sounds.muted(app))
+        private set
+
+    fun mute(on: Boolean) {
+        muted = on
+        Sounds.mute(getApplication(), on)
     }
 
     fun settings(change: (Settings) -> Settings) = update { it.copy(settings = change(it.settings)) }
@@ -302,15 +310,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun buildItem(item: PlanItem, deload: Boolean): ActiveItem {
+        val rest = Rules.rest(item, data.exercise(item.exerciseId), data.settings)
         val count = if (deload) Rules.deloadSets(item.sets, data.settings) else item.sets
         return ActiveItem(
             planItemId = item.id,
             exerciseId = item.exerciseId,
             repMin = item.repMin,
             repMax = item.repMax,
-            restSec = item.restSec,
+            restSec = rest,
             superset = item.superset,
-            sets = (0 until count).map { newSet(item.exerciseId, item.repMin, item.repMax, item.restSec, it, deload, null, item.useTip) },
+            sets = (0 until count).map { newSet(item.exerciseId, item.repMin, item.repMax, rest, it, deload, null, item.useTip) },
         )
     }
 
@@ -325,7 +334,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         useTip: Boolean = false,
     ): ActiveSet {
         val exercise = data.exercise(exerciseId)
-        val past = Rules.normalPast(data, exerciseId)
+        // Bänder zählen in Kilogramm. Alte Einträge mit leicht, mittel oder schwer gelten als Satz ohne Gewicht.
+        val past = Rules.normalPast(data, exerciseId).map { p -> p.copy(log = p.log.copy(sets = p.log.sets.map { it.copy(band = null) })) }
         val logged = past.firstOrNull()?.log?.workSets
         val last = logged?.getOrNull(index) ?: logged?.last()
         if (last == null) {
@@ -335,12 +345,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 rpe = previous?.rpe ?: 8,
                 source = if (previous == null) FIRST_TIME else AS_BEFORE,
                 restSec = restSec,
-                band = if (exercise.equipment == Equipment.BAND) previous?.band ?: Band.MITTEL else null,
             )
         }
         if (deload) {
             return ActiveSet(
-                band = last.band,
                 kg = Rules.deloadKg(last.kg, data.settings),
                 reps = last.reps.coerceIn(repMin, repMax),
                 rpe = 6,
@@ -348,11 +356,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 restSec = restSec,
             )
         }
-        // Ältere Einträge eigener Bandübungen haben Kilogramm statt einer Stärke.
-        val band = last.band ?: if (exercise.equipment == Equipment.BAND && last.kg <= 0) Band.MITTEL else null
         val tip = Rules.suggest(exercise, repMin, repMax, index, past, data.settings)
         if (useTip && tip != null) {
-            return ActiveSet(kg = tip.kg, reps = tip.reps, source = ADOPTED, restSec = restSec, band = tip.band ?: band)
+            return ActiveSet(kg = tip.kg, reps = tip.reps, source = ADOPTED, restSec = restSec)
         }
         return ActiveSet(
             kg = last.kg,
@@ -363,8 +369,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             tipReps = tip?.reps,
             tipReason = tip?.reason.orEmpty(),
             restSec = restSec,
-            band = band,
-            tipBand = tip?.let { it.band ?: band },
         )
     }
 
@@ -431,6 +435,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (s.say != null && s.say.itemId == item.id) return
         // Im Supersatz geht es sofort beim Partner weiter, Lob und Hilfe bleiben dabei stehen.
         if (s.say?.kind?.proposal == false && s.supersetOf(s.current).any { s.items[it].id == s.say.itemId }) return
+        // Auch in der Pause bleibt es stehen, obwohl schon die nächste Übung zu sehen ist.
+        if (s.say?.kind?.proposal == false && s.restEndsAt != null) return
         if (s.say != null) session { it.copy(say = null) }
         speak(Coach.beforeExercise(data, running.session ?: return, s.current, now()))
     }
@@ -456,6 +462,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         val index = s.items.indexOfFirst { it.id == say.itemId }
+        // Der Vorschlag hat die nächste Übung aufgehalten.
+        if (!accept && s.restEndsAt != null) advance()
         if (!accept || index < 0) return
         when (say.kind) {
             SayKind.HILFE, SayKind.MEHR -> nextWith(index, say.kg ?: return)
@@ -475,7 +483,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun addExtraSet(index: Int, say: Say) = item(index) { a ->
         a.copy(
             sets = a.sets + ActiveSet(
-                kg = say.kg ?: 0.0, reps = say.reps ?: 8, kind = SetKind.ZUSATZ, source = ADOPTED, restSec = a.restSec, band = say.band, hint = say.hint,
+                kg = say.kg ?: 0.0, reps = say.reps ?: 8, kind = SetKind.ZUSATZ, source = ADOPTED, restSec = a.restSec, hint = say.hint,
             ),
         )
     }
@@ -488,7 +496,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val known = it.source != FIRST_TIME
             it.copy(
                 kg = if (known) Rules.round(it.kg * 0.8, step) else it.kg, reps = reps, rpe = 7, kind = SetKind.ZUSATZ,
-                hint = say.hint, tipKg = null, tipReps = null, tipBand = null,
+                hint = say.hint, tipKg = null, tipReps = null,
             )
         }
         val new = ActiveItem(exerciseId = id, repMin = reps, repMax = reps, restSec = EXTRA_REST, sets = listOf(set))
@@ -535,18 +543,36 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         session { it.copy(say = null) }
-        if (state == SetState.AUSGELASSEN) return
-        speak(Coach.afterSet(data, running.session ?: return, index, open, now()))
-        val partner = running.session?.nextInSuperset()
+        // Mitten in der Runde eines Supersatzes geht es ohne Pause weiter.
+        val partner = running.session?.partnerThisRound()
+        if (state == SetState.AUSGELASSEN) {
+            partner?.let(::select)
+            return
+        }
+        val now = running.session ?: return
+        if (state == SetState.FERTIG && !now.deload && Rules.beatsLast(now.items[index], open, Rules.normalPast(data, item.exerciseId), data.exercise(item.exerciseId).timed)) {
+            Sounds.play(getApplication(), Sound.ERFOLG)
+        }
+        speak(Coach.afterSet(data, now, index, open, now()))
         when {
             nextOpen() == null -> stopRest()
-            // Mitten in der Runde eines Supersatzes geht es ohne Pause weiter.
-            partner != null && partner > index -> {
+            partner != null -> {
                 stopRest()
                 select(partner)
             }
-            else -> startRest(done.restSec)
+            else -> {
+                startRest(done.restSec)
+                advance()
+            }
         }
+    }
+
+    /** Zeigt schon in der Pause, was danach kommt. Ein offener Vorschlag bleibt stehen, bis er beantwortet ist. */
+    private fun advance() {
+        val s = running.session ?: return
+        if (s.say?.kind?.proposal == true) return
+        val next = s.nextInSuperset() ?: if (s.items.getOrNull(s.current)?.done == true) nextItem() else null
+        if (next != null && next != s.current) select(next)
     }
 
     /** Öffnet einen erledigten oder ausgelassenen Satz wieder zum Ändern. */
@@ -639,7 +665,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 exerciseId = id,
                 repMin = last?.repMin ?: if (timed) 30 else 8,
                 repMax = last?.repMax ?: if (timed) 60 else 12,
-                restSec = 90,
+                ownRest = false,
             ),
             s.deload,
         ).copy(planItemId = null)
@@ -700,13 +726,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun continueAfterRest() {
         stopRest()
         val s = running.session ?: return
-        val partner = s.nextInSuperset()
-        when {
-            partner != null -> select(partner)
-            // Ein offener Vorschlag bleibt stehen, bis er beantwortet ist oder die nächste Übung gewählt wird.
-            s.items.getOrNull(s.current)?.done == true && s.say?.kind?.proposal != true -> nextItem()?.let(::select)
-            s.say?.kind?.proposal != true -> session { it.copy(say = null) }
-        }
+        if (s.say?.kind?.proposal == true) return
+        advance()
+        // Das Lob ist vorbei. Vor dem ersten Satz der nächsten Übung kann jetzt ein Vorschlag kommen.
+        session { it.copy(say = null) }
+        consider()
     }
 
     fun togglePause() = session { s ->
@@ -805,7 +829,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val old = before.mapNotNull { Rules.bestMax(it.log) }.maxOrNull()
         when {
             best != null && old != null && best > old + 0.01 ->
-                Record(exercise.name, "1RM ${de.gainsferatu.app.ui.oneDigit(best)} kg, vorher ${de.gainsferatu.app.ui.oneDigit(old)} kg")
+                Record(exercise.name, data.settings.repMax.let { "${it.label} ${oneDigit(it.of(best))} kg, vorher ${oneDigit(it.of(old))} kg" })
             best == null && e.sets.all { it.kg <= 0 } -> {
                 val reps = e.sets.filter { !it.failed }.maxOfOrNull { it.reps } ?: 0
                 val oldReps = before.flatMap { it.log.sets }.filter { !it.failed }.maxOfOrNull { it.reps } ?: 0
@@ -829,7 +853,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             when {
                 count == 0 -> null
                 planned != null -> planned.copy(exerciseId = a.exerciseId, superset = if (joined(a, s.items.getOrNull(i + 1))) true else planned.superset && a.superset, sets = count, repMin = a.repMin, repMax = a.repMax)
-                else -> PlanItem(exerciseId = a.exerciseId, sets = count, repMin = a.repMin, repMax = a.repMax, restSec = a.restSec)
+                else -> PlanItem(exerciseId = a.exerciseId, sets = count, repMin = a.repMin, repMax = a.repMax, ownRest = false)
             }
         }
         return if (items.isEmpty() || items == day.items) null else day.copy(items = items)
@@ -1077,7 +1101,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             sets = l.raw.sets,
                             repMin = l.raw.repMin,
                             repMax = l.raw.repMax,
-                            restSec = l.raw.restSec ?: Rules.defaultRest(exercise, l.raw.repMin),
+                            restSec = l.raw.restSec ?: Rules.defaultRest(exercise, data.settings),
+                            ownRest = l.raw.restSec != null,
                             superset = l.raw.superset,
                         )
                     },

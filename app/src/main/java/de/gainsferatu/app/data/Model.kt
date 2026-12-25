@@ -76,7 +76,10 @@ data class PlanItem(
     val sets: Int = 3,
     val repMin: Int = 8,
     val repMax: Int = 12,
+    /** Gilt nur mit [ownRest], sonst zählen die Einstellungen für Grund- und Isolationsübungen. */
     val restSec: Int = 120,
+    /** Für diese Übung selbst gewählt. Bis 0.9.0 gab es das Feld nicht, dann verrät es der Wert: Diese vier hat die App vergeben. */
+    val ownRest: Boolean = restSec !in setOf(60, 75, 90, 120, 150, 180),
     /** Die Empfehlung für diese Woche ist übernommen: Beim nächsten Mal ist gleich der Vorschlag vorausgefüllt. */
     val useTip: Boolean = false,
     /** Supersatz: Die Sätze wechseln sich mit der nächsten Übung ab, Pause ist erst nach der letzten. */
@@ -222,6 +225,17 @@ data class DayStat(
     val vo2max: Double? = null,
 )
 
+/** Womit die App Kraft vergleicht: das geschätzte Gewicht für so viele Wiederholungen. */
+enum class RepMax(val label: String, private val reps: Int) {
+    EINS("1RM", 1),
+    FUENF("5RM", 5),
+    ZEHN("10RM", 10),
+    ;
+
+    /** Umkehrung der Schätzung in Rules.oneRepMax. */
+    fun of(oneRepMax: Double): Double = if (reps == 1) oneRepMax else oneRepMax / (1 + reps / 30.0)
+}
+
 @Serializable
 data class Settings(
     val incUpper: Double = 2.5,
@@ -230,6 +244,9 @@ data class Settings(
     val deloadSetsPct: Int = 40,
     val deloadKgPct: Int = 10,
     val roundTo: Double = 2.5,
+    val restMain: Int = 150,
+    val restIsolation: Int = 90,
+    val repMax: RepMax = RepMax.EINS,
     val mailButton: Boolean = true,
     /** Senkrechte Position des E-Mail-Knopfs, 0 oben bis 1 unten. */
     val mailButtonPos: Float = 0.24f,
@@ -292,7 +309,6 @@ data class ActiveSet(
     val restSec: Int,
     val doneAt: Long? = null,
     val band: Band? = null,
-    val tipBand: Band? = null,
     /** Worauf es bei einem Zusatzsatz ankommt. */
     val hint: String = "",
 )
@@ -324,6 +340,9 @@ data class ActiveItem(
     val done: Boolean get() = openIndex < 0
     val skipped: Boolean get() = sets.isNotEmpty() && sets.all { it.state == SetState.AUSGELASSEN }
     val untouched: Boolean get() = sets.all { it.state == SetState.OFFEN }
+
+    /** Runden im Supersatz. Was vor dem Ersetzen mit der alten Übung geschafft war, zählt mit. */
+    val rounds: Int get() = movedSets + sets.count { it.kind == SetKind.ARBEIT && it.state != SetState.OFFEN }
     val workCount: Int get() = sets.count { it.kind == SetKind.ARBEIT }
 
     /** Wievielter Satz seiner Art, ab 1. Aufwärmsätze zählen getrennt. */
@@ -377,8 +396,11 @@ data class ActiveSession(
         if (current !in items.indices) return null
         val group = supersetOf(current)
         if (group.first == group.last) return null
-        return group.filter { !items[it].done }.minByOrNull { i -> items[i].sets.count { it.kind == SetKind.ARBEIT && it.state != SetState.OFFEN } }
+        return group.filter { !items[it].done }.minByOrNull { items[it].rounds }
     }
+
+    /** Partner, der in dieser Runde noch fehlt. Dorthin geht es ohne Pause, egal mit welcher Übung die Runde begann. */
+    fun partnerThisRound(): Int? = nextInSuperset()?.takeIf { items[it].rounds < items[current].rounds }
 }
 
 @Serializable

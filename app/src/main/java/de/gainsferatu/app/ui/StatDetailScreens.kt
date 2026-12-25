@@ -40,6 +40,7 @@ import de.gainsferatu.app.AppViewModel
 import de.gainsferatu.app.data.CardKind
 import de.gainsferatu.app.data.Metric
 import de.gainsferatu.app.data.Muscle
+import de.gainsferatu.app.data.label
 import de.gainsferatu.app.data.Plan
 import de.gainsferatu.app.data.StatCard
 import de.gainsferatu.app.data.StatSpan
@@ -97,7 +98,7 @@ fun StatExerciseScreen(vm: AppViewModel, screen: Screen.StatExercise) {
     val today = LocalDate.now()
     val exercise = data.exercise(screen.id)
     val span = data.settings.statSpan
-    val metrics = remember(data, screen.id) { TrainingStats.exerciseMetrics(TrainingStats.weighted(data, screen.id)) }
+    val metrics = remember(data, screen.id) { TrainingStats.exerciseMetrics(data, screen.id) }
     var wanted by rememberSaveable(screen.id) { mutableStateOf(screen.metric) }
     val metric = wanted?.takeIf { it in metrics } ?: metrics.first()
     val c = remember(data, screen.id, metric, today) { content(data, StatCard("", CardKind.UEBUNG, metric, screen.id), span, today) }
@@ -111,7 +112,7 @@ fun StatExerciseScreen(vm: AppViewModel, screen: Screen.StatExercise) {
         },
         gap = 16.dp,
     ) {
-        ChipRow { metrics.forEach { m -> Chip(if (m == Metric.WIEDERHOLUNGEN && exercise.timed) "Sekunden" else m.label, m == metric) { wanted = m } } }
+        ChipRow { metrics.forEach { m -> Chip(if (m == Metric.WIEDERHOLUNGEN && exercise.timed) "Sekunden" else m.label(data.settings), m == metric) { wanted = m } } }
         SpanPicker(vm)
         Card(gap = 16.dp) {
             StatNumber(c, 52.sp)
@@ -120,11 +121,12 @@ fun StatExerciseScreen(vm: AppViewModel, screen: Screen.StatExercise) {
         val bests = remember(data, screen.id) { TrainingStats.repBests(data, screen.id) }
         if (Metric.EINS_RM in metrics && bests.isNotEmpty()) {
             var all by rememberSaveable { mutableStateOf(false) }
+            val rm = data.settings.repMax
             Card(bottom = 12.dp) {
                 Heading("Bestwerte", Modifier.padding(bottom = 8.dp))
-                BestColumns("Wdh.", "Gewicht", "1RM", "Wann", head = true)
+                BestColumns("Wdh.", "Gewicht", rm.label, "Wann", head = true)
                 bests.take(if (all) bests.size else SHOWN).forEach { b ->
-                    BestColumns("${b.reps}", "${kgText(b.set.kg)} kg", Rules.oneRepMax(b.set)?.let(::oneDigit) ?: "–", nearDay(Rules.date(b.at), today))
+                    BestColumns("${b.reps}", "${kgText(b.set.kg)} kg", Rules.oneRepMax(b.set)?.let { oneDigit(rm.of(it)) } ?: "–", nearDay(Rules.date(b.at), today))
                 }
             }
             if (bests.size > SHOWN && !all) SmallButton("Alle zeigen", Modifier.fillMaxWidth()) { all = true }
@@ -166,8 +168,9 @@ private fun SessionSets(vm: AppViewModel, past: Past, today: LocalDate) = Card(g
         T(if (today.toEpochDay() - day.toEpochDay() in 0..1) nearDay(day, today) else dayText(past.session.startedAt), Modifier.weight(1f), weight = FontWeight.SemiBold)
         if (past.session.deload) T("Deload", size = 14.sp, color = C.Blau, weight = FontWeight.Medium)
         Rules.bestMax(past.log)?.takeIf { !exercise.timed }?.let {
-            T("1RM", size = 14.sp, color = C.Leise)
-            Num(oneDigit(it), size = 20.sp, weight = FontWeight.SemiBold)
+            val rm = vm.data.settings.repMax
+            T(rm.label, size = 14.sp, color = C.Leise)
+            Num(oneDigit(rm.of(it)), size = 20.sp, weight = FontWeight.SemiBold)
         }
     }
     val sets = past.log.sets.filter(TrainingStats::counts)
@@ -270,7 +273,7 @@ fun StatMuscleScreen(vm: AppViewModel, muscle: Muscle) {
         val power = remember(data, muscle, today) { TrainingStats.muscle(data, muscle, Metric.KRAFT, span, today).lastOrNull { it.value != null && !it.slot.deload }?.value }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Fact(Icons.SYNC, "Trainiert", "${oneDigit(often)}×", "", "je Woche", Modifier.weight(1f))
-            Fact(Icons.CHART, "Kraft", power?.let { signed(it).ifEmpty { "±0" } } ?: "–", if (power != null) "%" else "", "1RM in ${if (span == StatSpan.JAHR) "einem Jahr" else if (span == StatSpan.WOCHEN) "4 Wochen" else "3 Monaten"}", Modifier.weight(1f))
+            Fact(Icons.CHART, "Kraft", power?.let { signed(it).ifEmpty { "±0" } } ?: "–", if (power != null) "%" else "", "${data.settings.repMax.label} in ${if (span == StatSpan.JAHR) "einem Jahr" else if (span == StatSpan.WOCHEN) "4 Wochen" else "3 Monaten"}", Modifier.weight(1f))
         }
         val shares = remember(data, muscle, today) { TrainingStats.muscleShares(data, muscle, span, today) }
         if (shares.isNotEmpty()) {
@@ -347,7 +350,7 @@ fun CyclesScreen(vm: AppViewModel) {
         if (cycle.maxima.isNotEmpty()) {
             val large = largeText()
             Card(bottom = 12.dp) {
-                Heading("1RM gegen Zyklus ${cycle.number - 1}", Modifier.padding(bottom = 8.dp))
+                Heading("${vm.data.settings.repMax.label} gegen Zyklus ${cycle.number - 1}", Modifier.padding(bottom = 8.dp))
                 Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp)) {
                     if (!large) Spacer(Modifier.weight(2.5f))
                     listOf("Zyklus ${cycle.number - 1}", "Zyklus ${cycle.number}").forEach { T(it, Modifier.weight(0.95f), 12.sp, C.Leise, align = TextAlign.End, maxLines = 1) }
@@ -361,8 +364,8 @@ fun CyclesScreen(vm: AppViewModel) {
                         Alignment.CenterVertically,
                     ) {
                         if (!large) T(m.exercise.name, Modifier.weight(2.5f), 14.sp, maxLines = 2)
-                        Num(oneDigit(m.before), Modifier.weight(0.95f), 19.sp, C.Leise, align = TextAlign.End)
-                        Num(oneDigit(m.now), Modifier.weight(0.95f), 19.sp, weight = FontWeight.SemiBold, align = TextAlign.End)
+                        Num(oneDigit(vm.data.settings.repMax.of(m.before)), Modifier.weight(0.95f), 19.sp, C.Leise, align = TextAlign.End)
+                        Num(oneDigit(vm.data.settings.repMax.of(m.now)), Modifier.weight(0.95f), 19.sp, weight = FontWeight.SemiBold, align = TextAlign.End)
                         Num(signed(m.now - m.before).ifEmpty { "0" }, Modifier.weight(0.8f), 19.sp, C.Leise, align = TextAlign.End)
                     }
                 }
@@ -418,7 +421,7 @@ internal fun BestRow(vm: AppViewModel, b: ExerciseBest, onClick: (() -> Unit)? =
     ExercisePicture(b.exercise, 48.dp)
     Column(Modifier.weight(1f)) {
         T(b.exercise.name, size = 15.sp, weight = FontWeight.Medium, maxLines = 2)
-        T("${nearDay(Rules.date(b.at))}, 1RM\u00A0${oneDigit(b.max)}", size = 14.sp, color = C.Leise)
+        T("${nearDay(Rules.date(b.at))}, ${vm.data.settings.repMax.label}\u00A0${oneDigit(vm.data.settings.repMax.of(b.max))}", size = 14.sp, color = C.Leise)
         if (largeText()) Num(setText(b.exercise, b.set.kg, b.set.reps), size = 21.sp, weight = FontWeight.SemiBold)
     }
     if (!largeText()) Num(setText(b.exercise, b.set.kg, b.set.reps), size = 21.sp, weight = FontWeight.SemiBold)

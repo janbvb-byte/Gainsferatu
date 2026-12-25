@@ -9,22 +9,22 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.media.AudioAttributes
-import android.media.MediaPlayer
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
-import androidx.core.net.toUri
 
 /**
  * Wecker für das Pausenende. Läuft über den AlarmManager und klingelt deshalb auch bei
  * gesperrtem Bildschirm oder wenn Android die App inzwischen beendet hat.
  */
 object RestAlarm {
-    private const val CHANNEL_ALARM = "pause_ende"
+    private const val CHANNEL_ALARM = "pause_ende_2"
+
+    /** Klingelte bis 0.9.0 selbst. Android lässt den Ton eines Kanals nicht nachträglich ändern. */
+    private const val OLD_CHANNEL_ALARM = "pause_ende"
     private const val CHANNEL_COUNTDOWN = "pause_laeuft"
     private const val ID_ALARM = 1
     private const val ID_COUNTDOWN = 2
@@ -35,18 +35,11 @@ object RestAlarm {
     @Volatile
     var appVisible = false
 
-    private val alarmAudio: AudioAttributes = AudioAttributes.Builder()
-        .setUsage(AudioAttributes.USAGE_ALARM)
-        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-        .build()
-
     fun createChannels(context: Context) {
-        // Über den Namen statt über die Nummer: Android merkt sich die Adresse dauerhaft im Kanal,
-        // und die Nummer kann sich mit jeder neuen App-Version ändern.
-        val sound = "android.resource://${context.packageName}/raw/pause_ende".toUri()
+        // Ohne Ton: Android würde dafür die Musik leiser stellen oder anhalten. Es klingelt [Sounds].
         val alarm = NotificationChannel(CHANNEL_ALARM, "Pausenende", NotificationManager.IMPORTANCE_HIGH).apply {
             description = "Klingelt, wenn die Satzpause vorbei ist"
-            setSound(sound, alarmAudio)
+            setSound(null, null)
             enableVibration(true)
             vibrationPattern = VIBRATION
             lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
@@ -56,7 +49,10 @@ object RestAlarm {
             setShowBadge(false)
             lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
         }
-        NotificationManagerCompat.from(context).createNotificationChannels(listOf(alarm, countdown))
+        NotificationManagerCompat.from(context).apply {
+            createNotificationChannels(listOf(alarm, countdown))
+            deleteNotificationChannel(OLD_CHANNEL_ALARM)
+        }
     }
 
     fun schedule(context: Context, endsAt: Long, next: String) {
@@ -109,7 +105,7 @@ object RestAlarm {
         NotificationManagerCompat.from(context).cancel(ID_COUNTDOWN)
         if (appVisible || !canNotify(context)) {
             vibrate(context)
-            playBell(context, finished)
+            Sounds.play(context, Sound.PAUSE_ENDE, finished = finished)
             return
         }
         val notification = NotificationCompat.Builder(context, CHANNEL_ALARM)
@@ -124,20 +120,7 @@ object RestAlarm {
             .setContentIntent(openApp(context))
             .build()
         notifySafely(context, ID_ALARM, notification)
-        finished()
-    }
-
-    fun playBell(context: Context, finished: () -> Unit = {}) {
-        val player = MediaPlayer.create(context, R.raw.pause_ende, alarmAudio, 0)
-        if (player == null) {
-            finished()
-            return
-        }
-        player.setOnCompletionListener {
-            it.release()
-            finished()
-        }
-        player.start()
+        Sounds.play(context, Sound.PAUSE_ENDE, finished = finished)
     }
 
     private fun vibrate(context: Context) {

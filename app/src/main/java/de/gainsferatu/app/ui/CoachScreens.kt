@@ -69,11 +69,11 @@ fun CoachScreen(vm: AppViewModel) = Page("Gainsferatu", onBack = { vm.back() }, 
     }
 }
 
-/** Die Blase, die zur gezeigten Übung gehört. Lob bleibt im Supersatz auch beim Partner stehen. */
+/** Die Blase, die zur gezeigten Übung gehört. Lob bleibt in der Pause und im Supersatz auch bei der nächsten Übung stehen. */
 fun visibleSay(s: ActiveSession): Say? {
     val say = s.say ?: return null
     val current = s.items.getOrNull(s.current) ?: return null
-    return say.takeIf { it.itemId == current.id || (!it.kind.proposal && s.supersetOf(s.current).any { i -> s.items[i].id == say.itemId }) }
+    return say.takeIf { it.itemId == current.id || (!it.kind.proposal && (s.restEndsAt != null || s.supersetOf(s.current).any { i -> s.items[i].id == say.itemId })) }
 }
 
 @Composable

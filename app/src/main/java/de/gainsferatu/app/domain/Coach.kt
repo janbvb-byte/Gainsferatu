@@ -187,11 +187,12 @@ object Coach {
     private fun record(data: AppData, item: ActiveItem, index: Int, exercise: Exercise, voice: Voice): Say? {
         val more = gain(data, item, index, exercise) ?: return null
         val set = item.sets[index]
-        val fact = if (set.kg <= 0) "${set.reps} ${exercise.repUnit}" else "1RM ${oneDigit(Rules.oneRepMax(set.kg, set.reps)!!)}"
+        val rm = data.settings.repMax
+        val fact = if (set.kg <= 0) "${set.reps} ${exercise.repUnit}" else "${rm.label} ${oneDigit(rm.of(Rules.oneRepMax(set.kg, set.reps)!!))}"
         val text = when {
             voice.level == CoachLevel.VIEL -> voice.joke("$fact.", Joke.BESTWERT)
             set.kg <= 0 -> "$fact, das sind ${more.toInt()} mehr."
-            else -> "$fact, das sind ${oneDigit(more)} kg mehr."
+            else -> "$fact, das sind ${oneDigit(rm.of(more))} kg mehr."
         }
         return Say(SayKind.BESTWERT, voice.next(BEST, best), text, item.id, exercise.id)
     }
@@ -339,17 +340,14 @@ object Coach {
         if (!rested(data, SayKind.ZUSATZSATZ, exercise.id, now)) return null
         val last = item.sets.last { it.kind == SetKind.ARBEIT }
         val kg = if (last.kg > 0) lower(last.kg, 0.8, data) else 0.0
-        val reps = if (last.kg > 0 || last.band != null) item.repMax.coerceIn(8, 10) else (last.reps * 0.7).toInt().coerceAtLeast(3)
+        val reps = if (last.kg > 0) item.repMax.coerceIn(8, 10) else (last.reps * 0.7).toInt().coerceAtLeast(3)
         val hint = hint(exercise)
-        val band = last.band?.let(::lighter)
-        val what = setText(exercise, kg, reps, band)
+        val what = setText(exercise, kg, reps)
         return Say(
             SayKind.ZUSATZSATZ, "Noch ein Satz?", voice.joke("$what, ${hint.replaceFirstChar { it.lowercase() }}.", Joke.ZUSATZ),
-            item.id, exercise.id, kg = kg, reps = reps, hint = hint, band = band,
+            item.id, exercise.id, kg = kg, reps = reps, hint = hint,
         )
     }
-
-    private fun lighter(band: Band): Band = Band.entries[(band.ordinal - 1).coerceAtLeast(0)]
 
     private fun hint(exercise: Exercise): String = when (exercise.move) {
         Move.DRUECKEN, Move.UEBERKOPF, Move.KNIEBEUGE, Move.WADEN -> "Unten 2 Sekunden halten"

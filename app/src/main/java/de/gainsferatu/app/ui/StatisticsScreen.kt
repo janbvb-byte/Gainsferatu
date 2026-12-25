@@ -53,6 +53,7 @@ import de.gainsferatu.app.data.CardKind
 import de.gainsferatu.app.data.CoachLevel
 import de.gainsferatu.app.data.Metric
 import de.gainsferatu.app.data.Muscle
+import de.gainsferatu.app.data.label
 import de.gainsferatu.app.data.StatCard
 import de.gainsferatu.app.data.StatSpan
 import de.gainsferatu.app.domain.AdviceKind
@@ -143,7 +144,7 @@ private fun MetricSheet(vm: AppViewModel, card: StatCard, metrics: List<Metric>)
     Heading("Was soll die Karte zeigen?")
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         metrics.forEach { m ->
-            Chip(m.label, m == card.metric) {
+            Chip(m.label(vm.data.settings), m == card.metric) {
                 vm.changeCards { list -> list.map { if (it.id == card.id) it.copy(metric = m) else it } }
                 vm.sheet = null
             }
@@ -213,7 +214,7 @@ internal fun StatNumber(c: StatContent, size: TextUnit = 44.sp) {
 private fun ValueCard(vm: AppViewModel, card: StatCard, today: LocalDate) = Card(gap = 12.dp, vertical = 12.dp, bottom = 20.dp) {
     val span = vm.data.settings.statSpan
     val c = remember(vm.data, card, today) { content(vm.data, card, span, today) }
-    StatHead(vm, c.title, card, c.metric.ifEmpty { card.metric.label }) {
+    StatHead(vm, c.title, card, c.metric.ifEmpty { card.metric.label(vm.data.settings) }) {
         vm.open(
             when (card.kind) {
                 CardKind.UEBUNG -> Screen.StatExercise(card.ref, card.metric)
@@ -268,7 +269,7 @@ private fun StuckTip(vm: AppViewModel, today: LocalDate) {
     val (exercise, weeks, max) = remember(data, today) { TrainingStats.stuck(data, today) } ?: return
     Tip(Modifier.clickable(onClickLabel = "Verlauf öffnen") { vm.open(Screen.StatExercise(exercise.id)) }) {
         T("${exercise.name} steht.", size = 15.sp, color = C.Nacht, weight = FontWeight.SemiBold)
-        T("Seit $weeks Wochen ${oneDigit(max)} kg 1RM.", size = 15.sp, color = C.Nacht)
+        T("Seit $weeks Wochen ${oneDigit(data.settings.repMax.of(max))} kg ${data.settings.repMax.label}.", size = 15.sp, color = C.Nacht)
         if (data.settings.coach == CoachLevel.VIEL) T(Coach.daily(CoachLevel.VIEL, "", Coach.Joke.ALTERNATIVE, today).trim(), size = 15.sp, color = C.Nacht)
     }
 }
@@ -375,7 +376,7 @@ fun CardNewScreen(vm: AppViewModel) {
                     if (kind == CardKind.KOERPER) {
                         BodyValue.entries.forEach { b -> Chip(b.label, b == body) { body = b } }
                     } else {
-                        metrics.forEach { m -> Chip(m.label, m == metric) { wanted = m } }
+                        metrics.forEach { m -> Chip(m.label(data.settings), m == metric) { wanted = m } }
                     }
                 }
             }

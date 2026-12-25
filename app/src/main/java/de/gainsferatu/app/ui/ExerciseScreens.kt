@@ -40,6 +40,7 @@ import de.gainsferatu.app.data.Equipment
 import de.gainsferatu.app.data.Exercise
 import de.gainsferatu.app.data.Muscle
 import de.gainsferatu.app.data.MuscleGroup
+import de.gainsferatu.app.data.RepMax
 import de.gainsferatu.app.data.SetKind
 import de.gainsferatu.app.domain.Alternatives
 import de.gainsferatu.app.domain.Coach
@@ -219,11 +220,11 @@ private fun Legend(color: Color, label: String, muscles: List<Muscle>) = Row(Mod
 }
 
 /** Wert einer Einheit für die Kurve. Ohne Gewicht zählt die beste Wiederholungszahl. */
-fun chartPoint(past: Past, max: Boolean, reps: Boolean): Point? {
+fun chartPoint(past: Past, max: RepMax?, reps: Boolean): Point? {
     val done = past.log.sets.filter { !it.failed && (it.kind == SetKind.ARBEIT || it.kind == SetKind.VERSUCH) }
     val value = when {
         reps -> done.maxOfOrNull { it.reps }?.toDouble()
-        max -> Rules.bestMax(past.log)
+        max != null -> Rules.bestMax(past.log)?.let(max::of)
         else -> done.maxOfOrNull { it.kg }
     }
     return value?.let { Point(past.session.startedAt, it, past.session.deload) }
@@ -238,6 +239,7 @@ private fun History(vm: AppViewModel, exercise: Exercise) {
     }
     val reps = past.all { p -> p.log.sets.all { it.kg <= 0 } } || exercise.timed
     var weight by remember { mutableStateOf(false) }
+    val rm = vm.data.settings.repMax
     var months by remember { mutableIntStateOf(6) }
     val now = System.currentTimeMillis()
     Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
@@ -245,16 +247,16 @@ private fun History(vm: AppViewModel, exercise: Exercise) {
             Stat("${past.flatMap { it.log.sets }.filter { !it.failed && it.kind != SetKind.AUFWAERMEN }.maxOfOrNull { it.reps } ?: 0}", "Beste ${exercise.repUnit}")
         } else {
             Stat(Rules.testedMax(past)?.let { "${kgText(it)} kg" } ?: "–", "1RM, getestet")
-            Stat(Rules.currentMax(past, now)?.let { "${oneDigit(it)} kg" } ?: "–", "1RM, geschätzt")
+            Stat(Rules.currentMax(past, now)?.let { "${oneDigit(rm.of(it))} kg" } ?: "–", "${rm.label}, geschätzt")
         }
         Stat("${past.map { it.session.id }.distinct().size}", "Einheiten")
     }
     val points = past.filter { now - it.session.startedAt < months * 30.5 * Rules.DAY_MS }
-        .mapNotNull { chartPoint(it, !weight, reps) }.sortedBy { it.at }
+        .mapNotNull { chartPoint(it, rm.takeIf { !weight }, reps) }.sortedBy { it.at }
     Card(gap = 12.dp) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             if (!reps) {
-                QuietChip("1RM", !weight) { weight = false }
+                QuietChip(rm.label, !weight) { weight = false }
                 QuietChip("Gewicht", weight) { weight = true }
             }
             Spacer(Modifier.weight(1f))
@@ -263,7 +265,7 @@ private fun History(vm: AppViewModel, exercise: Exercise) {
         }
         if (points.isEmpty()) T("Keine Werte in diesem Zeitraum.", color = C.Leise) else LineChart(points, if (reps) exercise.repUnit else "kg")
     }
-    past.take(60).forEach { p -> PastCard(p, exercise) }
+    past.take(60).forEach { p -> PastCard(p, exercise, rm) }
 }
 
 @Composable

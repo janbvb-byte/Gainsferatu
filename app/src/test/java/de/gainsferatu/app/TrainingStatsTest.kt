@@ -59,7 +59,7 @@ class TrainingStatsTest {
         val data = AppData(sessions = listOf(s, bench(monday.plusDays(2), 70.0)))
         fun now(m: Metric) = TrainingStats.exercise(data, "bankdruecken", m, StatSpan.WOCHEN, today).last().value!!
         assertEquals(99.17, now(Metric.EINS_RM), 0.01)
-        assertEquals(74.4, now(Metric.ZEHN_RM), 0.01)
+        assertEquals(74.375, now(Metric.ZEHN_RM), 0.01)
         assertEquals(85.0, now(Metric.GEWICHT), 0.0)
         assertEquals(905.0, now(Metric.VOLUMEN), 0.0)
         assertEquals(4.0, now(Metric.SAETZE), 0.0)

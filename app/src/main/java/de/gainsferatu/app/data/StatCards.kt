@@ -24,6 +24,7 @@ enum class CardKind(val label: String, val own: Boolean = false) {
 }
 
 enum class Metric(val label: String) {
+    /** Gerechnet wird immer mit einer Wiederholung, gezeigt der Wert aus den Einstellungen. */
     EINS_RM("1RM"),
     ZEHN_RM("10RM"),
     GEWICHT("Gewicht"),
@@ -35,6 +36,8 @@ enum class Metric(val label: String) {
     KRAFT("Kraft"),
     ZEIT("Zeit"),
 }
+
+fun Metric.label(settings: Settings): String = if (this == Metric.EINS_RM) settings.repMax.label else label
 
 /** Eine Karte der Statistik. [ref] nennt die Übung, den Muskel oder den Körperwert. */
 @Serializable

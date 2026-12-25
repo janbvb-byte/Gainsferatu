@@ -245,13 +245,14 @@ fun DayEditScreen(vm: AppViewModel, dayId: String) {
         day.items.forEachIndexed { i, item ->
             val exercise = vm.data.exercise(item.exerciseId)
             val open = expanded == item.id
+            val rest = Rules.rest(item, exercise, vm.data.settings)
             Card(onClick = { expanded = if (open) null else item.id }) {
                 Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                     ExercisePicture(exercise, 60.dp)
                     Column(Modifier.weight(1f)) {
                         T(exercise.name, weight = FontWeight.Medium)
                         T(
-                            "${item.sets} × ${repRange(item.repMin, item.repMax)} ${exercise.repUnit}, ${clock(item.restSec.toLong())} Pause" +
+                            "${item.sets} × ${repRange(item.repMin, item.repMax)} ${exercise.repUnit}, ${clock(rest.toLong())} Pause" +
                                 if (item.superset && i < day.items.lastIndex) ", Supersatz" else "",
                             size = 14.sp, color = C.Leise,
                         )
@@ -272,7 +273,8 @@ fun DayEditScreen(vm: AppViewModel, dayId: String) {
                             { (item.repMax - step).coerceAtLeast(1).let { change(item.copy(repMax = it, repMin = minOf(item.repMin, it))) } },
                             { change(item.copy(repMax = item.repMax + step)) },
                         )
-                        CountRow("Pause", clock(item.restSec.toLong()), { change(item.copy(restSec = (item.restSec - 15).coerceAtLeast(0))) }, { change(item.copy(restSec = (item.restSec + 15).coerceAtMost(900))) })
+                        CountRow("Pause", clock(rest.toLong()), { change(item.copy(restSec = (rest - 15).coerceAtLeast(0), ownRest = true)) }, { change(item.copy(restSec = (rest + 15).coerceAtMost(900), ownRest = true)) })
+                        if (item.ownRest) SmallButton("Pause aus den Einstellungen nehmen", Modifier.fillMaxWidth(), size = 15.sp) { change(item.copy(ownRest = false)) }
                         if (i < day.items.lastIndex) {
                             SmallButton(
                                 if (item.superset) "Supersatz auflösen" else "Supersatz mit nächster Übung",
@@ -296,9 +298,9 @@ fun addToDay(vm: AppViewModel, dayId: String, exerciseId: String) {
     val plan = vm.draft ?: return
     val exercise = vm.data.exercise(exerciseId)
     val item = when {
-        exercise.timed -> PlanItem(exerciseId = exerciseId, repMin = 30, repMax = 60, restSec = 60)
-        exercise.main -> PlanItem(exerciseId = exerciseId, repMin = 6, repMax = 10, restSec = 150)
-        else -> PlanItem(exerciseId = exerciseId, repMin = 8, repMax = 12, restSec = 90)
+        exercise.timed -> PlanItem(exerciseId = exerciseId, repMin = 30, repMax = 60, ownRest = false)
+        exercise.main -> PlanItem(exerciseId = exerciseId, repMin = 6, repMax = 10, ownRest = false)
+        else -> PlanItem(exerciseId = exerciseId, repMin = 8, repMax = 12, ownRest = false)
     }
     vm.draft = plan.copy(days = plan.days.map { if (it.id == dayId) it.copy(items = it.items + item) else it })
 }

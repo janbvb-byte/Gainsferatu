@@ -3,7 +3,7 @@ package de.gainsferatu.app.data
 /** Drei Pläne zum Loslegen. Alle lassen sich ändern oder löschen. */
 object StarterPlans {
     private fun i(id: String, sets: Int, min: Int, max: Int, rest: Int) =
-        PlanItem(exerciseId = id, sets = sets, repMin = min, repMax = max, restSec = rest)
+        PlanItem(exerciseId = id, sets = sets, repMin = min, repMax = max, restSec = rest, ownRest = false)
 
     fun create(): List<Plan> = listOf(
         Plan(

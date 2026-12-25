@@ -27,7 +27,7 @@ fun MaxScreen(vm: AppViewModel, itemIndex: Int) {
     val item = vm.running.session?.items?.getOrNull(itemIndex) ?: return
     val exercise = vm.data.exercise(item.exerciseId)
     val past = remember(vm.data, exercise.id) { Rules.past(vm.data, exercise.id) }
-    val known = remember(past) { Rules.currentMax(past, System.currentTimeMillis()) }
+    val known = remember(past) { Rules.maxForAttempt(past, System.currentTimeMillis()) }
     var estimate by remember { mutableDoubleStateOf(known ?: 60.0) }
     var goal by remember { mutableIntStateOf(1) }
     val steps = Rules.maxSteps(estimate, goal, vm.data.settings)

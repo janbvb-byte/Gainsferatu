@@ -187,11 +187,10 @@ class CoachTest {
     }
 
     @Test
-    fun `Band wird staerker statt schwerer in Kilogramm`() {
-        val s = past(1, "band_row", LoggedSet(0.0, 8, 8, band = Band.MITTEL))
-        val tip = Rules.suggest(exercise("band_row"), 6, 8, 0, Rules.normalPast(AppData(sessions = listOf(s)), "band_row"), Settings())!!
-        assertEquals(Band.SCHWER, tip.band)
-        assertEquals(6, tip.reps)
+    fun `Band steigt in Kilogramm, ohne Gewicht in Wiederholungen`() {
+        fun tip(set: LoggedSet) = Rules.suggest(exercise("band_row"), 6, 8, 0, Rules.normalPast(AppData(sessions = listOf(past(1, "band_row", set))), "band_row"), Settings())!!
+        assertEquals(62.5 to 6, tip(LoggedSet(60.0, 8, 8)).let { it.kg to it.reps })
+        assertEquals(0.0 to 9, tip(LoggedSet(0.0, 8, 8, band = Band.MITTEL)).let { it.kg to it.reps })
     }
 
     @Test

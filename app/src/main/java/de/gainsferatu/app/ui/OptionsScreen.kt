@@ -13,7 +13,10 @@ import androidx.compose.ui.unit.sp
 import de.gainsferatu.app.AppViewModel
 import de.gainsferatu.app.BuildConfig
 import de.gainsferatu.app.RestAlarm
+import de.gainsferatu.app.Sound
+import de.gainsferatu.app.Sounds
 import de.gainsferatu.app.data.Backup
+import de.gainsferatu.app.data.RepMax
 import de.gainsferatu.app.data.SessionKind
 
 @Composable
@@ -69,12 +72,27 @@ fun OptionsScreen(vm: AppViewModel, onExport: () -> Unit, onSaveFile: () -> Unit
             CountRow("Weniger Sätze, %", "${s.deloadSetsPct}", { vm.settings { it.copy(deloadSetsPct = (it.deloadSetsPct - 5).coerceAtLeast(0)) } }, { vm.settings { it.copy(deloadSetsPct = (it.deloadSetsPct + 5).coerceAtMost(80)) } })
             CountRow("Weniger Gewicht, %", "${s.deloadKgPct}", { vm.settings { it.copy(deloadKgPct = (it.deloadKgPct - 5).coerceAtLeast(0)) } }, { vm.settings { it.copy(deloadKgPct = (it.deloadKgPct + 5).coerceAtMost(60)) } })
         }
+        Card(gap = 12.dp) {
+            Heading("Pause")
+            fun step(value: Int, by: Int) = (value + by).coerceIn(15, 600)
+            CountRow("Grundübung", clock(s.restMain.toLong()), { vm.settings { it.copy(restMain = step(it.restMain, -15)) } }, { vm.settings { it.copy(restMain = step(it.restMain, 15)) } })
+            CountRow("Isolationsübung", clock(s.restIsolation.toLong()), { vm.settings { it.copy(restIsolation = step(it.restIsolation, -15)) } }, { vm.settings { it.copy(restIsolation = step(it.restIsolation, 15)) } })
+            T("Im Plan kannst du für einzelne Übungen etwas anderes einstellen.", size = 15.sp, color = C.Leise)
+        }
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Heading("Pausenwecker")
+            Heading("Kraft vergleichen als")
+            Segmented(RepMax.entries.map { it.label }, s.repMax.ordinal) { i -> vm.settings { it.copy(repMax = RepMax.entries[i]) } }
+            T("Geschätztes Gewicht für 1, 5 oder 10 Wiederholungen. Je mehr Wiederholungen der Satz hatte, desto gröber die Schätzung.", size = 15.sp, color = C.Leise)
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Heading("Töne")
+            Segmented(listOf("An", "Stumm"), if (vm.muted) 1 else 0) { vm.mute(it == 1) }
+            T("Stumm vibriert das Handy am Pausenende nur.", size = 15.sp, color = C.Leise)
             if (!RestAlarm.canNotify(context)) {
                 Tip("Benachrichtigungen sind aus. Bei gesperrtem Bildschirm fehlt dir dann die Restzeit. Erlaube sie in den Android-Einstellungen.")
             }
-            SmallButton("Klingelton anhören", Modifier.fillMaxWidth(), Icons.PLAY) { RestAlarm.playBell(context) }
+            SmallButton("Klingelton anhören", Modifier.fillMaxWidth(), Icons.PLAY) { Sounds.play(context, Sound.PAUSE_ENDE, force = true) }
+            SmallButton("Erfolgston anhören", Modifier.fillMaxWidth(), Icons.PLAY) { Sounds.play(context, Sound.ERFOLG, force = true) }
         }
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Heading("E-Mail-Knopf am Rand")

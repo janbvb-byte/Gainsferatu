@@ -1,16 +1,18 @@
 package de.gainsferatu.app.domain
 
+import de.gainsferatu.app.data.ActiveItem
 import de.gainsferatu.app.data.AppData
-import de.gainsferatu.app.data.Band
 import de.gainsferatu.app.data.Equipment
 import de.gainsferatu.app.data.Exercise
 import de.gainsferatu.app.data.LoggedExercise
 import de.gainsferatu.app.data.LoggedSet
 import de.gainsferatu.app.data.MuscleGroup
 import de.gainsferatu.app.data.Plan
+import de.gainsferatu.app.data.PlanItem
 import de.gainsferatu.app.data.Session
 import de.gainsferatu.app.data.SessionKind
 import de.gainsferatu.app.data.SetKind
+import de.gainsferatu.app.data.SetState
 import de.gainsferatu.app.data.Settings
 import java.time.DayOfWeek
 import java.time.Instant
@@ -23,15 +25,18 @@ import kotlin.math.roundToLong
 /** Eine frühere Einheit einer Übung. */
 data class Past(val session: Session, val log: LoggedExercise)
 
-data class Suggestion(val kg: Double, val reps: Int, val reason: String, val band: Band? = null)
+data class Suggestion(val kg: Double, val reps: Int, val reason: String)
 
 data class MaxStep(val label: String, val kg: Double, val reps: Int, val restSec: Int, val kind: SetKind)
 
 data class DeloadHint(val reasons: List<String>)
 
 object Rules {
-    /** Darüber wird die Schätzung zu ungenau. */
-    private const val MAX_REPS_FOR_1RM = 10
+    /** Darüber sagt ein Satz nichts mehr über die Kraft aus. */
+    private const val MAX_REPS_FOR_1RM = 30
+
+    /** Bis hier ist die Schätzung genau genug, um danach schwer aufzulegen. */
+    private const val SAFE_REPS_FOR_1RM = 10
 
     fun date(ms: Long, zone: ZoneId = ZoneId.systemDefault()): LocalDate =
         Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()
@@ -42,7 +47,7 @@ object Rules {
 
     // ---- Geschätztes Maximum ----
 
-    /** Epley, nur für Sätze mit höchstens 10 Wiederholungen. Eine einzelne Wiederholung ist ihr eigenes Maximum. */
+    /** Epley, für Sätze mit höchstens 30 Wiederholungen. Eine einzelne Wiederholung ist ihr eigenes Maximum. */
     fun oneRepMax(set: LoggedSet): Double? = if (set.failed) null else oneRepMax(set.kg, set.reps)
 
     fun oneRepMax(kg: Double, reps: Int): Double? = when {
@@ -61,7 +66,8 @@ object Rules {
         return (reps + 1..minOf(repMax, MAX_REPS_FOR_1RM)).firstOrNull { oneRepMax(kg, it)!! > before }
     }
 
-    fun bestMax(log: LoggedExercise): Double? = log.sets.filter { it.kind == SetKind.ARBEIT || it.kind == SetKind.VERSUCH }.mapNotNull(::oneRepMax).maxOrNull()
+    fun bestMax(log: LoggedExercise, maxReps: Int = MAX_REPS_FOR_1RM): Double? =
+        log.sets.filter { (it.kind == SetKind.ARBEIT || it.kind == SetKind.VERSUCH) && it.reps <= maxReps }.mapNotNull(::oneRepMax).maxOrNull()
 
     /** Höchstes tatsächlich bewegtes Gewicht für eine Wiederholung. */
     fun testedMax(past: List<Past>): Double? =
@@ -72,6 +78,23 @@ object Rules {
     fun currentMax(past: List<Past>, now: Long): Double? {
         val recent = past.filter { now - it.session.startedAt < 42L * DAY_MS }.mapNotNull { bestMax(it.log) }.maxOrNull()
         return recent ?: past.firstNotNullOfOrNull { bestMax(it.log) }
+    }
+
+    /** Maximum als Grundlage für einen Max-Versuch. Viele Wiederholungen schätzen zu hoch, sie zählen nur ohne schwerere Sätze. */
+    fun maxForAttempt(past: List<Past>, now: Long): Double? =
+        currentMax(past.filter { bestMax(it.log, SAFE_REPS_FOR_1RM) != null }.map { p -> p.copy(log = p.log.copy(sets = p.log.sets.filter { it.reps <= SAFE_REPS_FOR_1RM })) }, now)
+            ?: currentMax(past, now)
+
+    /** Wahr beim ersten Satz von heute, der stärker ist als alles vom letzten Mal. Ohne Gewicht zählen die Wiederholungen. */
+    fun beatsLast(item: ActiveItem, setIndex: Int, past: List<Past>, timed: Boolean): Boolean {
+        val set = item.sets[setIndex]
+        if (set.kind != SetKind.ARBEIT || set.state != SetState.FERTIG) return false
+        val byReps = set.kg <= 0
+        fun value(kg: Double, reps: Int): Double? = if (byReps) reps.toDouble().takeIf { kg <= 0 } else if (timed) null else oneRepMax(kg, reps)
+        val last = past.firstOrNull()?.log?.workSets?.mapNotNull { value(it.kg, it.reps) }?.maxOrNull() ?: return false
+        val before = item.sets.take(setIndex).filter { it.kind == SetKind.ARBEIT && it.state == SetState.FERTIG }.mapNotNull { value(it.kg, it.reps) }.maxOrNull() ?: 0.0
+        val now = value(set.kg, set.reps) ?: return false
+        return now > last + 0.05 && before <= last + 0.05
     }
 
     // ---- Verlauf ----
@@ -118,37 +141,32 @@ object Rules {
                         .let { if (it >= last.kg) (last.kg - settings.roundTo).coerceAtLeast(0.0) else it }
                     Suggestion(lower, repMin, "Zweimal unter $repMin. Leichter neu anlaufen.")
                 } else {
-                    Suggestion(last.kg, repMin, "Letztes Mal unter $repMin. Nochmal gleich.", last.band)
+                    Suggestion(last.kg, repMin, "Letztes Mal unter $repMin. Nochmal gleich.")
                 }
             }
             sets.all { it.reps >= repMax } && sets.all { it.rpe <= 9 } ->
-                if (last.band != null && last.band != Band.SCHWER) {
-                    Suggestion(0.0, repMin, "Zuletzt alle $repMax!", Band.entries[last.band.ordinal + 1])
-                } else if (unweighted) {
-                    Suggestion(0.0, last.reps + oneMore, "Zuletzt alle $repMax geschafft!", last.band)
+                if (unweighted) {
+                    Suggestion(0.0, last.reps + oneMore, "Zuletzt alle $repMax geschafft!")
                 } else {
                     val step = if (exercise.lowerBody) settings.incLower else settings.incUpper
                     Suggestion(last.kg + step, repMin, "Zuletzt alle $repMax!")
                 }
-            sets.all { it.reps >= repMax } -> Suggestion(last.kg, last.reps, "Letztes Mal am Limit. Erst festigen.", last.band)
+            sets.all { it.reps >= repMax } -> Suggestion(last.kg, last.reps, "Letztes Mal am Limit. Erst festigen.")
             else -> {
                 val reps = (last.reps + oneMore).coerceAtMost(repMax)
                 if (reps > last.reps) {
-                    Suggestion(last.kg, reps, "Eine Schippe mehr als letztes Mal.", last.band)
+                    Suggestion(last.kg, reps, "Eine Schippe mehr als letztes Mal.")
                 } else {
-                    Suggestion(last.kg, last.reps, "Halten, bis alle Sätze $repMax haben.", last.band)
+                    Suggestion(last.kg, last.reps, "Halten, bis alle Sätze $repMax haben.")
                 }
             }
         }
     }
 
-    /** Pause, wenn ein Plan keine nennt: schwere Grundübungen brauchen länger. */
-    fun defaultRest(exercise: Exercise, repMin: Int): Int = when {
-        exercise.timed -> 60
-        exercise.main && repMin <= 8 -> 150
-        exercise.main -> 120
-        else -> 90
-    }
+    /** Pause aus den Einstellungen: Grundübungen brauchen meist länger. */
+    fun defaultRest(exercise: Exercise, settings: Settings): Int = if (exercise.main) settings.restMain else settings.restIsolation
+
+    fun rest(item: PlanItem, exercise: Exercise, settings: Settings): Int = if (item.ownRest) item.restSec else defaultRest(exercise, settings)
 
     // ---- Deload ----
 
