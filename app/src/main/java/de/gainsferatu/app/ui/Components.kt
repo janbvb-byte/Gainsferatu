@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -70,6 +71,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.intl.LocaleList
+import androidx.compose.ui.text.style.Hyphens
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -102,6 +106,17 @@ fun T(
     maxLines = maxLines,
     overflow = TextOverflow.Ellipsis,
     lineHeight = size * 1.25f,
+)
+
+/** Lange Namen wie Negativbankdrücken trennt Android an der Silbe. */
+@Composable
+fun ExerciseName(text: String, size: TextUnit, weight: FontWeight, modifier: Modifier = Modifier) = Text(
+    text,
+    modifier,
+    style = TextStyle(
+        C.Text, size, weight, fontFamily = Barlow, lineHeight = size * 1.2f,
+        localeList = LocaleList("de"), hyphens = Hyphens.Auto, lineBreak = LineBreak.Paragraph,
+    ),
 )
 
 /** Schmale Schrift für Zahlen. */
@@ -156,6 +171,10 @@ object Icons {
     const val SETTINGS = "M4 7h9M17 7h3M13 7a2 2 0 1 0 4 0a2 2 0 1 0 -4 0M4 17h3M11 17h9M7 17a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"
     const val SHARE = "M12 15V4M8 8l4-4 4 4M5 13v7h14v-7"
     const val MORE = "M4.5 12a.7 .7 0 1 0 1.4 0a.7 .7 0 1 0 -1.4 0M11.3 12a.7 .7 0 1 0 1.4 0a.7 .7 0 1 0 -1.4 0M18.1 12a.7 .7 0 1 0 1.4 0a.7 .7 0 1 0 -1.4 0"
+    const val MENU = "M11.3 5a.7 .7 0 1 0 1.4 0a.7 .7 0 1 0 -1.4 0M11.3 12a.7 .7 0 1 0 1.4 0a.7 .7 0 1 0 -1.4 0M11.3 19a.7 .7 0 1 0 1.4 0a.7 .7 0 1 0 -1.4 0"
+    const val SOUND = "M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11"
+    const val MUTED = "M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM16 9.5l5 5M21 9.5l-5 5"
+    const val STOP = "M8 6h8a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2H8a2 2 0 0 1 -2 -2V8a2 2 0 0 1 2 -2z"
     const val TROPHY = "M8 4h8v6a4 4 0 0 1 -8 0zM8 6H4c0 3 1 5 4 5M16 6h4c0 3 -1 5 -4 5M12 14v4M8 20h8"
     const val SWAP = "M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4"
     const val NOTE = "M5 4h14v11l-5 5H5zM9 9h6M9 13h3"
@@ -273,9 +292,10 @@ fun Segmented(
     selected: Int,
     modifier: Modifier = Modifier,
     activeColor: Color = C.Bedien,
+    background: Color = C.Karte,
     onSelect: (Int) -> Unit,
 ) = Row(
-    modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(C.Karte).padding(4.dp),
+    modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(background).padding(4.dp),
     Arrangement.spacedBy(4.dp),
 ) {
     options.forEachIndexed { i, label ->
@@ -352,15 +372,41 @@ fun Stepper(
 
 /** Zeile mit Beschriftung links und kleinem Zähler rechts. */
 @Composable
-fun CountRow(label: String, value: String, onMinus: () -> Unit, onPlus: () -> Unit) = Row(
+fun CountRow(label: String, value: String, onMinus: () -> Unit, onPlus: () -> Unit, detail: String = "") = Row(
     Modifier.fillMaxWidth(),
     Arrangement.spacedBy(4.dp),
     Alignment.CenterVertically,
 ) {
-    T(label, Modifier.weight(1f))
+    LabelDetail(label, detail)
     IconButton(Icons.MINUS, "$label verringern", color = C.Bedien, onClick = onMinus)
     Num(value, Modifier.width(54.dp), 26.sp, weight = FontWeight.SemiBold, align = TextAlign.Center)
     IconButton(Icons.PLUS, "$label erhöhen", color = C.Bedien, onClick = onPlus)
+}
+
+@Composable
+private fun RowScope.LabelDetail(label: String, detail: String) = Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
+    T(label)
+    if (detail.isNotEmpty()) T(detail, size = 14.sp, color = C.Leise)
+}
+
+/** Zeile mit Schalter rechts, davor bei Bedarf ein weiterer Knopf. */
+@Composable
+fun SwitchRow(label: String, detail: String = "", on: Boolean, onChange: (Boolean) -> Unit, extra: @Composable () -> Unit = {}) = Row(
+    Modifier.fillMaxWidth().heightIn(min = 48.dp),
+    Arrangement.spacedBy(4.dp),
+    Alignment.CenterVertically,
+) {
+    LabelDetail(label, detail)
+    extra()
+    Box(
+        Modifier.size(56.dp, 48.dp).toggleable(on, role = Role.Switch, onValueChange = onChange).semantics { contentDescription = label },
+        Alignment.Center,
+    ) {
+        Box(
+            Modifier.size(52.dp, 30.dp).background(if (on) C.Text else C.Bedien, CircleShape).padding(4.dp),
+            if (on) Alignment.CenterEnd else Alignment.CenterStart,
+        ) { Box(Modifier.size(22.dp).background(if (on) C.Nacht else C.Leise, CircleShape)) }
+    }
 }
 
 @Composable

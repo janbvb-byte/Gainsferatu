@@ -13,7 +13,19 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -46,65 +58,30 @@ import de.gainsferatu.app.domain.Rules
 import java.time.LocalDate
 import kotlin.math.abs
 
-/** Lange Namen werden kleiner gesetzt, damit sie neben die Knöpfe passen. */
-private fun titleSize(text: String) = when {
-    text.length <= 8 -> 52.sp
-    text.length <= 13 -> 40.sp
-    else -> 32.sp
-}
-
+/** Startseite: oben der Plan, darunter seine Trainings. Gestartet wird erst auf der Seite des Trainings. */
 @Composable
-fun TrainingScreen(vm: AppViewModel, askNotifications: () -> Unit) {
+fun TrainingScreen(vm: AppViewModel) = Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
     val plan = vm.data.standardPlan
-    val day = plan?.days?.getOrNull(plan.nextDay) ?: plan?.days?.firstOrNull()
-    Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
-        if (plan == null || day == null) {
-            Header(vm, "Training", plan, null)
-            NoPlan(vm, plan)
-        } else {
-            NextWorkout(vm, plan, day, askNotifications)
+    Row(Modifier.padding(top = 20.dp, bottom = 16.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        Row(
+            Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button, onClickLabel = "Plan wechseln") { vm.planMenu = true },
+            Arrangement.spacedBy(8.dp),
+            Alignment.CenterVertically,
+        ) {
+            BasicText(
+                plan?.name ?: "Training",
+                Modifier.weight(1f, fill = false).semantics { heading() },
+                TextStyle(C.Text, fontWeight = FontWeight.SemiBold, fontFamily = Grenze),
+                overflow = TextOverflow.Ellipsis,
+                maxLines = 1,
+                autoSize = TextAutoSize.StepBased(20.sp, 32.sp, 1.sp),
+            )
+            LineIcon(Icons.DOWN, 20.dp)
         }
-    }
-}
-
-@Composable
-private fun Header(vm: AppViewModel, title: String, plan: Plan?, onTitle: (() -> Unit)?, place: @Composable () -> Unit = {}) = Column(Modifier.padding(top = 20.dp, bottom = 16.dp)) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Title(
-            title,
-            Modifier.weight(1f).heightIn(min = 48.dp)
-                .then(if (onTitle != null) Modifier.clickable(onClickLabel = "Anderen Trainingstag wählen", onClick = onTitle) else Modifier),
-            titleSize(title),
-        )
         IconButton(Icons.BOOK, "Übungsbibliothek") { vm.open(Screen.Library(LibraryMode.STOEBERN)) }
         IconButton(Icons.SETTINGS, "Einstellungen") { vm.open(Screen.Options) }
     }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Row(
-            Modifier.weight(1f).heightIn(min = 48.dp).clickable(onClickLabel = "Pläne öffnen") { vm.open(Screen.Plans) },
-            Arrangement.spacedBy(6.dp),
-            Alignment.CenterVertically,
-        ) {
-            T(plan?.name ?: "Plan wählen", Modifier.weight(1f, fill = false), 15.sp, C.Leise, maxLines = 1)
-            LineIcon(Icons.DOWN, 16.dp, C.Leise)
-        }
-        place()
-    }
-}
-
-/** Unauffällig, solange alles wie im Plan ist. Hell nur, wenn heute ein anderer Ort gilt. */
-@Composable
-private fun PlaceButton(name: String, away: Boolean, onClick: () -> Unit) = Row(
-    Modifier.padding(start = 12.dp).widthIn(max = 170.dp).heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp))
-        .background(if (away) C.Text else Color.Transparent)
-        .clickable(role = Role.Button, onClickLabel = "Ort für heute ändern", onClick = onClick)
-        .padding(horizontal = if (away) 14.dp else 0.dp),
-    Arrangement.spacedBy(6.dp),
-    Alignment.CenterVertically,
-) {
-    val color = if (away) C.Nacht else C.Leise
-    LineIcon(Icons.PIN, 18.dp, color)
-    T(name, Modifier.weight(1f, fill = false), 15.sp, color, if (away) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1)
+    if (plan == null || plan.days.isEmpty()) NoPlan(vm, plan) else Workouts(vm, plan)
 }
 
 @Composable
@@ -112,22 +89,32 @@ private fun ColumnScope.NoPlan(vm: AppViewModel, plan: Plan?) {
     Column(Modifier.weight(1f), Arrangement.Center) {
         Tip(if (plan == null) "Ohne Plan kein Fleisch auf den Knochen. Leg einen an." else "Dieser Plan hat noch keinen Trainingstag.")
     }
-    Footer(vm) {
-        BigButton(if (plan == null) "Plan erstellen" else "Plan bearbeiten") {
-            vm.draft = plan ?: Plan(name = "Mein Plan")
-            vm.open(Screen.PlanEdit)
-        }
+    Column(Modifier.padding(top = 12.dp, bottom = 16.dp), Arrangement.spacedBy(12.dp)) {
+        CardioRow(vm)
+        BigButton(if (plan == null) "Plan erstellen" else "Plan bearbeiten") { if (plan == null) newPlan(vm) else editPlan(vm, plan) }
     }
 }
 
-/** Ausdauer steht immer neben dem Hauptknopf. */
+private fun newPlan(vm: AppViewModel) {
+    vm.draft = Plan(name = "Neuer Plan", days = listOf(PlanDay(name = "Tag 1")))
+    vm.open(Screen.PlanEdit)
+}
+
+private fun editPlan(vm: AppViewModel, plan: Plan) {
+    vm.draft = plan
+    vm.open(Screen.PlanEdit)
+}
+
 @Composable
-private fun Footer(vm: AppViewModel, main: @Composable () -> Unit) = Row(
-    Modifier.padding(top = 12.dp, bottom = 16.dp),
+private fun CardioRow(vm: AppViewModel) = Row(
+    Modifier.fillMaxWidth().heightIn(min = 60.dp).clip(RoundedCornerShape(20.dp)).background(C.Karte)
+        .clickable(role = Role.Button) { vm.open(Screen.Cardio) }.padding(horizontal = 16.dp),
     Arrangement.spacedBy(12.dp),
+    Alignment.CenterVertically,
 ) {
-    SmallButton("HIIT, Lauf", Modifier.width(102.dp), height = 60.dp, padding = 8.dp) { vm.open(Screen.Cardio) }
-    Box(Modifier.weight(1f)) { main() }
+    LineIcon(Icons.RUNNER, 22.dp, C.Leise)
+    T("HIIT oder Laufen", Modifier.weight(1f), 17.sp, weight = FontWeight.Medium)
+    LineIcon(Icons.NEXT, 20.dp, C.Leise)
 }
 
 /** Grobe Dauer: 40 Sekunden je Satz plus Pausen plus Wechsel zwischen den Übungen. */
@@ -136,53 +123,194 @@ private fun minutes(items: List<ActiveItem>): Int {
     return ((seconds / 60 + 4) / 5 * 5).coerceAtLeast(5)
 }
 
+private fun extent(items: List<ActiveItem>) = "${count(items.size, "Übung", "Übungen")}, ${minutes(items)} min"
+
 @Composable
-private fun ColumnScope.NextWorkout(vm: AppViewModel, plan: Plan, day: PlanDay, askNotifications: () -> Unit) {
+private fun ColumnScope.Workouts(vm: AppViewModel, plan: Plan) {
     val data = vm.data
     val today = LocalDate.now()
     val week = Rules.weekIndex(plan, today)
-    val deloadWeek = week == plan.loadWeeks
-    var deload by remember(plan.id, day.id, deloadWeek) { mutableStateOf(deloadWeek) }
-    val away = vm.todayAway(plan, day)
-    val items = remember(data, day, deload, away) { vm.buildItems(day, deload, away) }
     val hint = remember(data, plan) { Rules.deloadHint(data, plan, System.currentTimeMillis()) }
     val running = vm.running.session
-
-    Header(vm, day.name, plan, { vm.sheet = { DaySheet(vm, plan) } }) {
-        // Die laufende Einheit behält ihren Ort.
-        if (running == null) {
-            PlaceButton(away?.place?.name ?: data.planPlace(plan, day).name, away != null) { vm.sheet = { TodayPlaceSheet(vm, plan, day) } }
-        }
-    }
-    ScrollArea {
+    ScrollArea(20.dp) {
         Moons(plan.loadWeeks, week) { w -> vm.sheet = { WeekSheet(vm, plan, w) } }
-        Segmented(listOf("Normal", "Deload"), if (deload) 1 else 0, activeColor = if (deload) C.Blau else C.Bedien) { deload = it == 1 }
-        if (running == null) TrainingTip(vm, plan, week, deload, hint?.reasons, away, items)
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(C.Karte).padding(vertical = 8.dp)) {
-            items.forEach { item -> ExerciseRow(vm, item, deload, if (away == null) null else { { vm.sheet = { SwapSheet(vm, plan, day, item, items) } } }) }
-            if (items.isEmpty()) T("In diesem Tag sind noch keine Übungen.", Modifier.padding(20.dp, 12.dp), color = C.Leise)
-        }
-        if (items.isNotEmpty()) T("Dauert ungefähr ${minutes(items)} Minuten.", Modifier.fillMaxWidth(), 14.sp, C.Leise, align = TextAlign.Center)
-        if (running == null) SmallButton("Einheit auslassen", Modifier.fillMaxWidth()) { vm.skipDay(plan, day) }
-    }
-    Footer(vm) {
-        when {
-            running != null -> BigButton("Weiter trainieren") { vm.open(Screen.Workout) }
-            items.isEmpty() -> BigButton("Übungen hinzufügen") {
-                vm.draft = plan
-                vm.open(Screen.PlanEdit)
-                vm.open(Screen.DayEdit(day.id))
+        if (running == null) PlanTip(vm, plan, week, hint?.reasons)
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            plan.days.forEachIndexed { i, day ->
+                val items = remember(data, plan, day, week) { vm.buildItems(day, week == plan.loadWeeks, vm.todayAway(plan, day)) }
+                val last = remember(data.sessions, day.id) { data.sessions.filter { it.dayId == day.id && !it.skipped }.maxOfOrNull { it.startedAt } }
+                val live = running?.dayId == day.id
+                WorkoutCard(
+                    vm, day, items,
+                    next = i == plan.nextDay,
+                    note = if (live) "Läuft" else if (i == plan.nextDay) "Als Nächstes" else last?.let { ago(Rules.date(it)) }.orEmpty(),
+                    bright = live || i == plan.nextDay,
+                )
             }
-            else -> BigButton(
-                if (deload) "Deload starten" else "Training starten",
-                color = if (deload) C.Blau else C.Rot,
-                textColor = if (deload) C.Nacht else Color.White,
+            CardioRow(vm)
+        }
+    }
+}
+
+@Composable
+private fun WorkoutCard(vm: AppViewModel, day: PlanDay, items: List<ActiveItem>, next: Boolean, note: String, bright: Boolean) = Column(
+    Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(if (next) C.Knopf else C.Karte)
+        .clickable(role = Role.Button) { vm.open(Screen.Day(day.id)) }.padding(horizontal = 16.dp, vertical = 14.dp),
+    Arrangement.spacedBy(9.dp),
+) {
+    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
+        T(day.name, Modifier.weight(1f).alignByBaseline(), 19.sp, weight = FontWeight.SemiBold, maxLines = 2)
+        if (note.isNotEmpty()) T(note, Modifier.alignByBaseline(), 13.sp, if (bright) C.Lachs else C.Leise, if (bright) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1)
+    }
+    if (items.isEmpty()) {
+        T("Noch keine Übungen", size = 14.sp, color = C.Leise)
+        return@Column
+    }
+    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        items.take(4).forEach { ExercisePicture(vm.data.exercise(it.exerciseId), 50.dp, inset = 3.dp, background = if (next) C.Bedien else C.Knopf) }
+        Spacer(Modifier.weight(1f))
+        LineIcon(Icons.NEXT, 20.dp, C.Leise)
+    }
+    T(extent(items), size = 14.sp, color = C.Leise)
+}
+
+/** Klappt unter dem Plannamen auf und ersetzt eine eigene Seite für Pläne. */
+@Composable
+fun PlanMenu(vm: AppViewModel) = Box(
+    Modifier.fillMaxSize().background(Color(0xB3000000))
+        .clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Schließen") { vm.planMenu = false }
+        .safeDrawingPadding().padding(start = 16.dp, end = 16.dp, top = 76.dp, bottom = 16.dp),
+) {
+    val standard = vm.data.standardPlan
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(C.Knopf)
+            .clickable(remember { MutableInteractionSource() }, null) {}
+            .verticalScroll(rememberScrollState()).padding(8.dp),
+        Arrangement.spacedBy(4.dp),
+    ) {
+        vm.data.plans.forEach { plan ->
+            val on = plan.id == standard?.id
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(RoundedCornerShape(16.dp)).background(if (on) C.Bedien else Color.Transparent)
+                    .clickable(role = Role.RadioButton) {
+                        vm.makeStandard(plan.id)
+                        vm.planMenu = false
+                    }.semantics { selected = on }.padding(horizontal = 16.dp, vertical = 8.dp),
+                Arrangement.spacedBy(12.dp),
+                Alignment.CenterVertically,
             ) {
-                askNotifications()
-                vm.sheet = { RecoverySheet { rating -> vm.start(plan, day, deload, rating) } }
+                Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
+                    T(plan.name, size = 17.sp, weight = FontWeight.SemiBold, maxLines = 2)
+                    val week = Rules.weekIndex(plan, LocalDate.now())
+                    val state = if (plan.cycleStart == null) "" else if (!on) ", pausiert" else if (week == plan.loadWeeks) ", Deload" else ", Woche ${week + 1}"
+                    T(count(plan.days.size, "Training", "Trainings") + state, size = 14.sp, color = C.Leise)
+                }
+                if (on) LineIcon(Icons.CHECK, 20.dp)
+            }
+        }
+        if (vm.data.plans.isNotEmpty()) Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) { Divider() }
+        Column(Modifier.padding(horizontal = 12.dp)) {
+            if (standard != null) MenuRow(Icons.NOTE, "Plan bearbeiten") { editPlan(vm, standard) }
+            MenuRow(Icons.PLUS, "Neuer Plan") { newPlan(vm) }
+            MenuRow(Icons.IMPORT, "Plan importieren") { vm.openImport() }
+        }
+    }
+}
+
+/** Ein Training mit seinen Übungen. Erst hier geht es los. */
+@Composable
+fun DayScreen(vm: AppViewModel, dayId: String, askNotifications: () -> Unit, onStarted: () -> Unit) {
+    val data = vm.data
+    val plan = data.plans.firstOrNull { p -> p.days.any { it.id == dayId } }
+    val day = plan?.days?.first { it.id == dayId }
+    if (plan == null || day == null) {
+        LaunchedEffect(Unit) { vm.tab(Screen.Training) }
+        return
+    }
+    val deloadWeek = Rules.weekIndex(plan, LocalDate.now()) == plan.loadWeeks
+    var deload by remember(day.id, deloadWeek) { mutableStateOf(deloadWeek) }
+    val away = vm.todayAway(plan, day)
+    val items = remember(data, day, deload, away) { vm.buildItems(day, deload, away) }
+    val running = vm.running.session
+    fun edit() {
+        vm.draft = plan
+        vm.open(Screen.PlanEdit)
+        vm.open(Screen.DayEdit(day.id))
+    }
+
+    Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
+        Row(Modifier.padding(top = 20.dp, bottom = 20.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+            IconButton(Icons.BACK, "Zurück") { vm.back() }
+            Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
+                BasicText(
+                    day.name,
+                    Modifier.semantics { heading() },
+                    TextStyle(C.Text, fontWeight = FontWeight.SemiBold, fontFamily = Grenze),
+                    overflow = TextOverflow.Ellipsis,
+                    maxLines = 1,
+                    autoSize = TextAutoSize.StepBased(20.sp, 32.sp, 1.sp),
+                )
+                if (items.isNotEmpty()) T(extent(items), size = 14.sp, color = C.Leise)
+            }
+            IconButton(Icons.MENU, "Mehr zu diesem Training") {
+                vm.sheet = {
+                    Heading(day.name)
+                    Column {
+                        MenuRow(Icons.NOTE, "Training bearbeiten") { edit() }
+                        if (running == null) MenuRow(Icons.SKIP, "Einheit auslassen") { vm.skipDay(plan, day) }
+                    }
+                }
+            }
+        }
+        ScrollArea(20.dp) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Segmented(listOf("Normal", "Deload"), if (deload) 1 else 0, Modifier.weight(1f), activeColor = if (deload) C.Blau else C.Bedien) { deload = it == 1 }
+                // Die laufende Einheit behält ihren Ort.
+                if (running == null) {
+                    PlaceButton(away?.place?.name ?: data.planPlace(plan, day).name, away != null) { vm.sheet = { TodayPlaceSheet(vm, plan, day) } }
+                }
+            }
+            if (running == null) DayTip(vm, deload, away, items)
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(C.Karte).padding(vertical = 8.dp)) {
+                items.forEach { item -> ExerciseRow(vm, item, deload, if (away == null) null else { { vm.sheet = { SwapSheet(vm, plan, day, item, items) } } }) }
+                if (items.isEmpty()) T("In diesem Training sind noch keine Übungen.", Modifier.padding(20.dp, 12.dp), color = C.Leise)
+            }
+        }
+        Box(Modifier.padding(top = 12.dp, bottom = 24.dp)) {
+            when {
+                running != null -> BigButton("Weiter trainieren") { vm.openWorkout() }
+                items.isEmpty() -> BigButton("Übungen hinzufügen") { edit() }
+                else -> BigButton(
+                    if (deload) "Deload starten" else "Training starten",
+                    color = if (deload) C.Blau else C.Rot,
+                    textColor = if (deload) C.Nacht else Color.White,
+                ) {
+                    askNotifications()
+                    vm.sheet = {
+                        RecoverySheet { rating ->
+                            vm.start(plan, day, deload, rating)
+                            onStarted()
+                        }
+                    }
+                }
             }
         }
     }
+}
+
+/** Unauffällig, solange alles wie im Plan ist. Hell nur, wenn heute ein anderer Ort gilt. */
+@Composable
+private fun PlaceButton(name: String, away: Boolean, onClick: () -> Unit) = Row(
+    Modifier.widthIn(max = 130.dp).heightIn(min = 56.dp).clip(RoundedCornerShape(16.dp))
+        .background(if (away) C.Text else C.Karte)
+        .clickable(role = Role.Button, onClickLabel = "Ort für heute ändern", onClick = onClick)
+        .padding(start = 12.dp, end = 16.dp),
+    Arrangement.spacedBy(6.dp),
+    Alignment.CenterVertically,
+) {
+    val color = if (away) C.Nacht else C.Text
+    LineIcon(Icons.PIN, 18.dp, color)
+    T(name, Modifier.weight(1f, fill = false), 15.sp, color, if (away) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
 }
 
 @Composable
@@ -193,12 +321,12 @@ private fun ExerciseRow(vm: AppViewModel, item: ActiveItem, deload: Boolean, onS
     val kg = weightText(exercise, first.tipKg ?: first.kg)
     Row(
         Modifier.fillMaxWidth().heightIn(min = 72.dp).clickable { vm.open(Screen.ExerciseInfo(exercise.id)) }.padding(horizontal = 16.dp, vertical = 8.dp),
-        Arrangement.spacedBy(16.dp),
+        Arrangement.spacedBy(12.dp),
         Alignment.CenterVertically,
     ) {
-        ExercisePicture(exercise, 64.dp)
+        ExercisePicture(exercise, 60.dp)
         Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
-            T(exercise.name, size = 17.sp, weight = FontWeight.Medium, maxLines = 2)
+            ExerciseName(exercise.name, 17.sp, FontWeight.Medium)
             if (item.insteadOf != null) T("statt ${vm.data.exercise(item.insteadOf).name}", size = 14.sp, color = C.Lachs, maxLines = 2)
             val weight = if (item.insteadOf == null || exercise.bodyweight) "" else if (known) ", $kg" else ", neu"
             T(
@@ -218,11 +346,12 @@ private fun ExerciseRow(vm: AppViewModel, item: ActiveItem, deload: Boolean, onS
     }
 }
 
+/** Was den ganzen Plan betrifft, steht auf der Startseite. */
 @Composable
-private fun TrainingTip(vm: AppViewModel, plan: Plan, week: Int, deload: Boolean, early: List<String>?, away: Today?, items: List<ActiveItem>) {
+private fun PlanTip(vm: AppViewModel, plan: Plan, week: Int, early: List<String>?) {
     val settings = vm.data.settings
     when {
-        early != null && !deload -> Tip {
+        early != null -> Tip {
             T("Zeit für einen Deload.", size = 15.sp, color = C.Nacht, weight = FontWeight.SemiBold)
             early.forEach { T(it, size = 15.sp, color = C.Nacht) }
             Row(Modifier.padding(top = 10.dp), Arrangement.spacedBy(8.dp)) {
@@ -239,30 +368,22 @@ private fun TrainingTip(vm: AppViewModel, plan: Plan, week: Int, deload: Boolean
                 vm.postponeDeload(plan)
             }
         }
-        away != null -> Tip {
-            T(placeTitle(away.place), size = 16.sp, color = C.Nacht, weight = FontWeight.SemiBold)
-            T(Coach.placeText(settings.coach, away.place, items, LocalDate.now()), Modifier.padding(top = 2.dp), 15.sp, C.Nacht)
-        }
-        deload -> Tip("Deload: ${settings.deloadSetsPct} % weniger Sätze, ${settings.deloadKgPct} % leichter.")
         week == plan.loadWeeks - 1 && plan.cycleStart != null -> Tip("Nächste Woche ist Deload dran. Diese Woche zählt.")
         vm.data.sessions.none { it.exercises.isNotEmpty() } -> Tip("Beim ersten Mal wählst du die Gewichte. Danach sag ich dir, was dran ist.")
         vm.data.bodyKg == null -> Tip("Trag unter Körper dein Gewicht ein, dann schätze ich auch die Kalorien.")
     }
 }
 
+/** Was nur dieses Training heute betrifft. */
 @Composable
-private fun DaySheet(vm: AppViewModel, plan: Plan) {
-    Heading("Was trainierst du heute?")
-    plan.days.forEachIndexed { i, day ->
-        SmallButton(
-            day.name,
-            Modifier.fillMaxWidth(),
-            color = if (i == plan.nextDay) C.Text else C.Bedien,
-            textColor = if (i == plan.nextDay) C.Nacht else C.Text,
-        ) {
-            vm.updatePlan(plan.id) { it.copy(nextDay = i) }
-            vm.sheet = null
+private fun DayTip(vm: AppViewModel, deload: Boolean, away: Today?, items: List<ActiveItem>) {
+    val settings = vm.data.settings
+    when {
+        away != null -> Tip {
+            T(placeTitle(away.place), size = 16.sp, color = C.Nacht, weight = FontWeight.SemiBold)
+            T(Coach.placeText(settings.coach, away.place, items, LocalDate.now()), Modifier.padding(top = 2.dp), 15.sp, C.Nacht)
         }
+        deload -> Tip("Deload: ${settings.deloadSetsPct} % weniger Sätze, ${settings.deloadKgPct} % leichter.")
     }
 }
 

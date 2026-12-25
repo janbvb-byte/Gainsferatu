@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -53,7 +54,7 @@ object ExerciseImages {
 
 /** Kachel für Listen. Ohne Zeichnung bleibt es beim Muskelbild. */
 @Composable
-fun ExercisePicture(exercise: Exercise, size: Dp = 72.dp, inset: Dp = 4.dp) {
+fun ExercisePicture(exercise: Exercise, size: Dp = 72.dp, inset: Dp = 4.dp, background: Color = C.Knopf) {
     val context = LocalContext.current
     val image = remember(exercise.id) {
         ExerciseImages.load(context, exercise.id, 2, small = true) ?: ExerciseImages.load(context, exercise.id, 1, small = true)
@@ -61,7 +62,7 @@ fun ExercisePicture(exercise: Exercise, size: Dp = 72.dp, inset: Dp = 4.dp) {
     if (image == null) {
         ExerciseThumb(exercise, size)
     } else {
-        Box(Modifier.size(size).clip(RoundedCornerShape(14.dp)).background(C.Knopf), Alignment.Center) {
+        Box(Modifier.size(size).clip(RoundedCornerShape(14.dp)).background(background), Alignment.Center) {
             Image(image, null, Modifier.size(size - inset * 2))
         }
     }

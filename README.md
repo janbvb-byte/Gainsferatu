@@ -31,6 +31,7 @@ Ob Alpha Progression seine Planseite geändert hat, prüft
 - `domain/BodyStats.kt`: Verbrauch aufteilen, Gewichtstrend, Wochenziele und Schlaf für die Seite Körper
 - `ui/`: Bildschirme in Jetpack Compose
 - `RestAlarm.kt`: Pausenwecker über den AlarmManager
+- `FloatingTimer.kt`: Restzeit über anderen Apps, braucht die Erlaubnis „Über anderen Apps einblenden“
 - `AppViewModel.kt`: Zustand und Abläufe
 
 Übungsbilder (`app/src/main/assets/uebungen/`): Everkinetic und Workout Guide (Bryl Lim), CC BY-SA 4.0, bearbeitet. Die App nennt

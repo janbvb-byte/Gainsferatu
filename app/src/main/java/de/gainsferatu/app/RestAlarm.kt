@@ -103,6 +103,7 @@ object RestAlarm {
 
     internal fun ring(context: Context, next: String, finished: () -> Unit) {
         NotificationManagerCompat.from(context).cancel(ID_COUNTDOWN)
+        FloatingTimer.hide()
         if (appVisible || !canNotify(context)) {
             vibrate(context)
             Sounds.play(context, Sound.PAUSE_ENDE, finished = finished)

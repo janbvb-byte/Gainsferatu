@@ -112,6 +112,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var sheet by mutableStateOf<(@Composable () -> Unit)?>(null)
     var message by mutableStateOf<Message?>(null)
 
+    /** Die Planauswahl auf der Startseite ist aufgeklappt. */
+    var planMenu by mutableStateOf(false)
+
     /** Plan, der gerade bearbeitet wird. */
     var draft by mutableStateOf<Plan?>(null)
 
@@ -136,12 +139,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun open(screen: Screen) {
         sheet = null
+        planMenu = false
         backStack += screen
     }
 
     fun back(): Boolean {
         if (sheet != null) {
             sheet = null
+            return true
+        }
+        if (planMenu) {
+            planMenu = false
             return true
         }
         if (backStack.size > 1) {
@@ -157,6 +165,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun tab(screen: Screen) {
         sheet = null
+        planMenu = false
         backStack.clear()
         backStack += screen
     }
@@ -181,7 +190,33 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         Sounds.mute(getApplication(), on)
     }
 
+    /** Führt aus jedem Bildschirm ins laufende Training. Zurück geht es von dort auf die Startseite. */
+    fun openWorkout() {
+        tab(Screen.Training)
+        open(Screen.Workout)
+    }
+
     fun settings(change: (Settings) -> Settings) = update { it.copy(settings = change(it.settings)) }
+
+    /** Neue Pausenzeiten gelten auch für die offenen Sätze im laufenden Training, außer der Plan gibt selbst eine vor. */
+    fun setRests(main: Int, isolation: Int) {
+        val old = data.settings
+        settings { it.copy(restMain = main.coerceIn(REST_RANGE), restIsolation = isolation.coerceIn(REST_RANGE)) }
+        session { s ->
+            s.copy(
+                items = s.items.map { a ->
+                    val exercise = data.exercise(a.exerciseId)
+                    val before = Rules.defaultRest(exercise, old)
+                    val now = Rules.defaultRest(exercise, data.settings)
+                    if (a.restSec != before || before == now) return@map a
+                    a.copy(
+                        restSec = now,
+                        sets = a.sets.map { if (it.state == SetState.OFFEN && it.kind == SetKind.ARBEIT && it.restSec == before) it.copy(restSec = now) else it },
+                    )
+                },
+            )
+        }
+    }
 
     private fun storeRunning(value: Running) {
         running = value
@@ -402,17 +437,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             ),
         )
         consider()
-        open(Screen.Workout)
+        openWorkout()
     }
 
     fun skipDay(plan: Plan, day: PlanDay) {
         val skipped = Session(title = day.name, planId = plan.id, dayId = day.id, startedAt = now(), skipped = true)
         val index = plan.days.indexOf(day)
+        tab(Screen.Training)
         update { it.copy(sessions = it.sessions + skipped) }
         updatePlan(plan.id) { it.copy(nextDay = (index + 1) % it.days.size) }
         message = Message("${day.name} für diese Woche ausgelassen", "Rückgängig") {
             update { d -> d.copy(sessions = d.sessions.filter { it.id != skipped.id }) }
-            updatePlan(plan.id) { it.copy(nextDay = index) }
+            updatePlan(plan.id) { it.copy(nextDay = plan.nextDay) }
         }
     }
 
@@ -422,6 +458,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         session { s -> s.copy(items = s.items.mapIndexed { i, it -> if (i == index) change(it) else it }) }
 
     fun select(index: Int) {
+        saveReopened()
         session { it.copy(current = index.coerceIn(it.items.indices)) }
         consider()
     }
@@ -527,7 +564,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val item = s.items.getOrNull(index) ?: return
         val open = item.openIndex
         if (open < 0) return
-        val done = item.sets[open].copy(state = state, doneAt = now())
+        val changed = item.sets[open].before != null
+        val done = item.sets[open].let { it.copy(state = state, doneAt = if (changed) it.doneAt else now(), before = null) }
         item(index) { a ->
             a.copy(
                 sets = a.sets.mapIndexed { i, set ->
@@ -543,6 +581,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         session { it.copy(say = null) }
+        if (changed) {
+            // Eine Korrektur startet keine neue Pause. Nur zum letzten fertigen Satz sagt Gainsferatu noch etwas.
+            val after = running.session ?: return
+            if (state != SetState.AUSGELASSEN && after.items[index].sets.indexOfLast { it.state != SetState.OFFEN } == open) {
+                speak(Coach.afterSet(data, after, index, open, now()))
+            }
+            return
+        }
         // Mitten in der Runde eines Supersatzes geht es ohne Pause weiter.
         val partner = running.session?.partnerThisRound()
         if (state == SetState.AUSGELASSEN) {
@@ -575,12 +621,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (next != null && next != s.current) select(next)
     }
 
-    /** Öffnet einen erledigten oder ausgelassenen Satz wieder zum Ändern. */
+    /** Öffnet einen erledigten Satz zum Ändern, die Pause läuft dabei weiter. Ein ausgelassener Satz wird wieder ein offener. */
     fun reopenSet(setIndex: Int) {
+        saveReopened()
         val s = running.session ?: return
-        editSet(s.current, setIndex) { it.copy(state = SetState.OFFEN, doneAt = null, source = "Zum Ändern geöffnet") }
+        editSet(s.current, setIndex) {
+            it.copy(state = SetState.OFFEN, before = it.state.takeIf { state -> state == SetState.FERTIG || state == SetState.FEHLVERSUCH })
+        }
         session { it.copy(say = null) }
-        stopRest()
+    }
+
+    /** Wer weitergeht, ohne den geöffneten Satz zu sichern, verliert ihn nicht. Die Änderungen gelten. */
+    private fun saveReopened() {
+        if (running.session?.items.orEmpty().none { i -> i.sets.any { it.before != null } }) return
+        session { s ->
+            s.copy(items = s.items.map { a -> a.copy(sets = a.sets.map { if (it.before == null) it else it.copy(state = it.before, before = null) }) })
+        }
     }
 
     fun addSet() {
@@ -592,6 +648,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Setzt leichtere Sätze vor den ersten offenen Arbeitssatz. */
     fun addWarmup() {
+        saveReopened()
         val s = running.session ?: return
         val a = s.items.getOrNull(s.current) ?: return
         val at = a.sets.indexOfFirst { it.kind == SetKind.ARBEIT && it.state == SetState.OFFEN }
@@ -617,6 +674,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Tauscht die aktuelle Übung für heute. Fertige Sätze bleiben bei der alten Übung stehen. */
     fun replaceExercise(id: String) {
+        saveReopened()
         val s = running.session ?: return
         val index = s.current
         val old = s.items.getOrNull(index) ?: return
@@ -648,6 +706,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun skipItem() {
+        saveReopened()
         val s = running.session ?: return
         item(s.current) { a ->
             a.copy(sets = a.sets.map { if (it.state == SetState.OFFEN) it.copy(state = SetState.AUSGELASSEN) else it })
@@ -713,8 +772,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun changeRest(seconds: Int) {
         val ends = running.session?.restEndsAt ?: return
-        // Ist die Pause schon überzogen, zählen die zusätzlichen Sekunden ab jetzt.
-        setRest(if (seconds > 0) maxOf(ends, now()) + seconds * 1000L else ends + seconds * 1000L)
+        val new = ends + seconds * 1000L
+        if (new <= now()) continueAfterRest() else setRest(new)
+    }
+
+    /** Die Zeit ist abgelaufen. Den Wecker rührt das nicht an, er klingelt gerade. */
+    fun restOver() {
+        val s = running.session ?: return
+        if ((s.restEndsAt ?: return) > now()) return
+        // Hilfe mit einem neuen Gewicht bleibt bis zum nächsten Satz stehen, Lob macht Platz für den Gewichtstipp.
+        val keep = s.say != null && (s.say.kind.proposal || (s.say.kg != null && s.items.getOrNull(s.current)?.id == s.say.itemId))
+        session { it.copy(restEndsAt = null, restStartedAt = null, say = if (keep) it.say else null) }
+        if (!keep) consider()
     }
 
     fun stopRest() {
@@ -761,11 +830,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         tab(Screen.Training)
     }
 
+    /** Vor der Frage nach dem Beenden zählt auch ein Satz mit, der gerade geändert wird. */
+    fun askToEnd(sheet: @Composable () -> Unit) {
+        saveReopened()
+        this.sheet = sheet
+    }
+
     fun hasResults(): Boolean = running.session?.items.orEmpty().any { i ->
         i.sets.any { it.state == SetState.FERTIG || it.state == SetState.FEHLVERSUCH }
     }
 
     fun finishSession() {
+        saveReopened()
         val s = running.session ?: return
         stopRest()
         val exercises = s.items.mapNotNull { a ->
@@ -1116,7 +1192,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             tab(Screen.Training)
         } else {
             tab(Screen.Training)
-            open(Screen.Plans)
+            planMenu = true
         }
         message = Message("${plan.name} ist gespeichert")
     }
@@ -1229,6 +1305,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         var download: (String) -> String = AlphaProgression::download
 
         const val WARMUP_REST = 60
+        private val REST_RANGE = 15..600
         private const val EXTRA_REST = 60
         private const val EVENTS = 300
         const val HIIT_LEAD_MS = 5_000L

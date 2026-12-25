@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -105,11 +106,16 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         RestAlarm.appVisible = true
+        FloatingTimer.hide()
         vm.syncHealth()
     }
 
     override fun onStop() {
         RestAlarm.appVisible = false
+        vm.running.session?.let { s ->
+            val ends = s.restEndsAt ?: return@let
+            FloatingTimer.show(this, s.restStartedAt ?: ends, ends)
+        }
         vm.flush()
         super.onStop()
     }
@@ -130,6 +136,15 @@ fun App(vm: AppViewModel, activity: ComponentActivity) {
     val connect = {
         if (vm.health == HealthState.UPDATE) openHealthConnectStore(activity) else askHealth.launch(HealthConnect.PERMISSIONS)
     }
+    val floatAccess = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (FloatingTimer.allowed(activity)) {
+            vm.sheet = null
+            vm.message = Message("Der schwebende Timer ist an")
+        } else {
+            vm.sheet = { FloatBlockedSheet(vm, activity) }
+        }
+    }
+    val allowFloat = { openPage(activity) { floatAccess.launch(FloatingTimer.permissionPage(activity)) } }
     val pickPlan = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) openFile(vm, activity, uri)
     }
@@ -138,7 +153,15 @@ fun App(vm: AppViewModel, activity: ComponentActivity) {
     val isTab = screen == Screen.Training || screen == Screen.Statistics || screen == Screen.Body
 
     KeepScreenOn(activity, screen == Screen.Workout || (screen == Screen.Cardio && vm.running.hiit != null))
-    BackHandler(vm.sheet != null || vm.backStack.size > 1 || screen != Screen.Training) {
+    // Bei 0 verschwindet die Zeit. Lief sie ab, während die App zu war, räumt das hier beim Öffnen auf.
+    val restEndsAt = vm.running.session?.restEndsAt
+    LaunchedEffect(restEndsAt) {
+        while (restEndsAt != null && vm.running.session?.restEndsAt == restEndsAt) {
+            val left = restEndsAt - System.currentTimeMillis()
+            if (left <= 0) vm.restOver() else delay(left)
+        }
+    }
+    BackHandler(vm.sheet != null || vm.planMenu || vm.backStack.size > 1 || screen != Screen.Training) {
         if (screen == Screen.PlanEdit && vm.sheet == null) leavePlanEditor(vm) else vm.back()
     }
 
@@ -149,11 +172,21 @@ fun App(vm: AppViewModel, activity: ComponentActivity) {
             Box(Modifier.weight(1f).windowInsetsPadding(edges)) {
                 key(screen) {
                     when (screen) {
-                        Screen.Training -> TrainingScreen(vm) {
-                            if (Build.VERSION.SDK_INT >= 33 && !RestAlarm.canNotify(activity)) {
-                                askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            }
-                        }
+                        Screen.Training -> TrainingScreen(vm)
+                        is Screen.Day -> DayScreen(
+                            vm, screen.id,
+                            askNotifications = {
+                                if (Build.VERSION.SDK_INT >= 33 && !RestAlarm.canNotify(activity)) {
+                                    askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                            },
+                            onStarted = {
+                                if (FloatingTimer.shouldExplain(activity)) {
+                                    FloatingTimer.explained(activity)
+                                    vm.sheet = { FloatSheet(vm, allowFloat) }
+                                }
+                            },
+                        )
                         Screen.Statistics -> StatisticsScreen(vm)
                         is Screen.StatExercise -> StatExerciseScreen(vm, screen)
                         Screen.StatMuscles -> StatMusclesScreen(vm)
@@ -171,7 +204,6 @@ fun App(vm: AppViewModel, activity: ComponentActivity) {
                         is Screen.Measure -> MeasureScreen(vm, screen.id)
                         is Screen.PlanImport -> PlanImportScreen(vm, screen.text) { pickPlan.launch(arrayOf("*/*")) }
                         Screen.HistoryImport -> HistoryImportScreen(vm) { pickPlan.launch(arrayOf("*/*")) }
-                        Screen.Plans -> PlansScreen(vm)
                         Screen.PlanEdit -> PlanEditScreen(vm)
                         is Screen.DayEdit -> DayEditScreen(vm, screen.dayId)
                         is Screen.Library -> LibraryScreen(vm, screen)
@@ -193,6 +225,7 @@ fun App(vm: AppViewModel, activity: ComponentActivity) {
                             onConnect = connect,
                             onManageHealth = { if (vm.accessMissing || !openHealthAccess(activity)) connect() },
                             onImport = { pickFile.launch(arrayOf("*/*")) },
+                            onAllowFloat = allowFloat,
                         )
                     }
                 }
@@ -203,6 +236,7 @@ fun App(vm: AppViewModel, activity: ComponentActivity) {
                 TabBar(vm, screen)
             }
         }
+        if (vm.planMenu && screen == Screen.Training) PlanMenu(vm)
         vm.sheet?.let { sheet -> SheetHost({ vm.sheet = null }) { sheet() } }
         if (vm.data.settings.mailButton) {
             MailButton(vm) {
@@ -255,6 +289,15 @@ private fun openHealthAccess(activity: ComponentActivity): Boolean = try {
     false
 }
 
+/** Manche Hersteller bieten eine Einstellungsseite nicht an. Dann passiert einfach nichts. */
+internal fun openPage(activity: ComponentActivity, open: () -> Unit) {
+    try {
+        open()
+    } catch (_: ActivityNotFoundException) {
+        Toast.makeText(activity, "Dein Handy hat diese Seite nicht.", Toast.LENGTH_LONG).show()
+    }
+}
+
 private fun openHealthConnectStore(activity: ComponentActivity) {
     val page = "market://details?id=com.google.android.apps.healthdata".toUri()
     try {
@@ -295,9 +338,9 @@ private fun RunningBar(vm: AppViewModel, s: ActiveSession) {
         item.sets[open].kind == SetKind.ARBEIT -> "${item.setLabel(open)} von ${item.workCount}, ${vm.data.exercise(item.exerciseId).name}"
         else -> "${item.setLabel(open)}, ${vm.data.exercise(item.exerciseId).name}"
     }
-    val rest = s.restEndsAt
+    val rest = s.restEndsAt?.takeIf { it > now }
     Row(
-        Modifier.fillMaxWidth().background(C.Knopf).clickable(onClickLabel = "Zurück zum Training", role = Role.Button) { vm.open(Screen.Workout) }
+        Modifier.fillMaxWidth().background(C.Knopf).clickable(onClickLabel = "Zurück zum Training", role = Role.Button) { vm.openWorkout() }
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
             .heightIn(min = 68.dp).padding(horizontal = 24.dp, vertical = 8.dp),
         Arrangement.spacedBy(14.dp),
@@ -345,8 +388,8 @@ private fun MessageBar(vm: AppViewModel, modifier: Modifier) {
         if (vm.message === message) vm.message = null
     }
     Row(
-        // Der Hauptknopf unten bleibt frei.
-        modifier.padding(start = 24.dp, end = 24.dp, bottom = if (vm.screen == Screen.Statistics || vm.screen == Screen.Body) 16.dp else 104.dp).fillMaxWidth().shadow(8.dp, RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp))
+        // Der Hauptknopf unten bleibt frei. Die drei Bereiche haben dort keinen, solange es einen Plan gibt.
+        modifier.padding(start = 24.dp, end = 24.dp, bottom = if (vm.screen == Screen.Statistics || vm.screen == Screen.Body || (vm.screen == Screen.Training && vm.data.standardPlan?.days?.isNotEmpty() == true)) 16.dp else 104.dp).fillMaxWidth().shadow(8.dp, RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp))
             .background(C.Text).padding(start = 18.dp, end = 6.dp).heightIn(min = 60.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

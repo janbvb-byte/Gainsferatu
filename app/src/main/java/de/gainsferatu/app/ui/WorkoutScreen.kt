@@ -9,6 +9,22 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.unit.IntSize
+import de.gainsferatu.app.TimerCapsule
+import de.gainsferatu.app.data.Say
+import de.gainsferatu.app.restLeft
+import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,7 +43,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -48,9 +63,6 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.intl.LocaleList
-import androidx.compose.ui.text.style.Hyphens
-import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -71,35 +83,40 @@ import de.gainsferatu.app.data.SetState
 import de.gainsferatu.app.domain.Past
 import de.gainsferatu.app.domain.Rules
 
-/** Restzeit aufgerundet, damit 0:00 erst beim Klingeln erscheint. Danach zählt die Pause ins Minus. */
+/** Restzeit aufgerundet, damit 0:00 erst beim Klingeln erscheint. */
 fun restSeconds(endsAt: Long, now: Long): Long = (endsAt - now).let { if (it > 0) (it + 999) / 1000 else it / 1000 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun WorkoutScreen(vm: AppViewModel) {
     val s = vm.running.session ?: return
     val item = s.items.getOrNull(s.current)
     val say = visibleSay(s)
+    // Vorschläge mit Bildern sind hoch. Auf kleinen Handys stehen sie in der Seite, damit der Satz sichtbar bleibt.
+    val pictures = say?.kind == SayKind.ALTERNATIVE || say?.kind == SayKind.SUPERSATZ || say?.kind == SayKind.ZUSATZUEBUNG
+    val roomy = LocalConfiguration.current.screenHeightDp >= 740 && LocalDensity.current.fontScale <= 1.1f
+    val inline = pictures && !roomy
+    val typing = WindowInsets.isImeVisible
+    var controls by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
         TopBar(vm, s)
         key(item?.id) {
-            ScrollArea(20.dp) {
+            ScrollArea(18.dp) {
                 ExerciseStrip(vm, s)
                 if (item == null) {
                     T("Füg oben mit dem Plus eine Übung hinzu.", color = C.Leise)
                 } else {
                     val exercise = vm.data.exercise(item.exerciseId)
                     ExerciseHead(vm, s, item, exercise)
-                    // Tausch und Supersatz stehen vor dem ersten Satz, ein Zusatzsatz unter dem letzten.
-                    val before = say?.kind == SayKind.ALTERNATIVE || say?.kind == SayKind.SUPERSATZ
-                    if (say != null && before) CoachBubble(vm, say, false)
-                    Sets(vm, s, item, exercise, quiet = say != null)
-                    if (say != null && say.kind.proposal && !before) CoachBubble(vm, say, false)
+                    if (say != null && inline) CoachBubble(vm, say, false)
+                    Sets(vm, s, item, exercise, say, controls)
                 }
             }
         }
         if (item != null) {
-            if (say != null && !say.kind.proposal) Box(Modifier.padding(top = 12.dp)) { CoachBubble(vm, say, s.restEndsAt != null) }
-            Actions(vm, s, item)
+            // Beim Tippen gehört der Platz über der Tastatur den Zahlen.
+            if (say != null && !inline && !controls && !typing) Box(Modifier.padding(top = 12.dp)) { CoachBubble(vm, say, s.restEndsAt != null) }
+            Actions(vm, s, item, controls) { controls = it }
         }
     }
 }
@@ -107,34 +124,46 @@ fun WorkoutScreen(vm: AppViewModel) {
 @Composable
 private fun TopBar(vm: AppViewModel, s: ActiveSession) = Row(
     Modifier.padding(top = 16.dp, bottom = 16.dp),
-    verticalAlignment = Alignment.CenterVertically,
+    Arrangement.spacedBy(8.dp),
+    Alignment.CenterVertically,
 ) {
     Box(
         // Der Pfeil sitzt optisch am Seitenrand, die Tippfläche ragt darüber hinaus.
         Modifier.offset(x = (-14).dp).size(48.dp).clip(CircleShape).clickable(role = Role.Button) { vm.back() }.semantics { contentDescription = "Training minimieren" },
         Alignment.Center,
     ) { LineIcon(Icons.DOWN) }
-    Row(Modifier.weight(1f).offset(x = (-10).dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-        // Lange Namen und lange Zeiten teilen sich eine Zeile, deshalb passt sich die Schrift an.
+    Column(Modifier.weight(1f).offset(x = (-14).dp), Arrangement.spacedBy(1.dp)) {
         BasicText(
             s.title,
-            Modifier.weight(1f, fill = false).semantics { heading() },
+            Modifier.semantics { heading() },
             TextStyle(C.Text, fontWeight = FontWeight.SemiBold, fontFamily = Grenze),
             overflow = TextOverflow.Ellipsis,
             maxLines = 1,
-            autoSize = TextAutoSize.StepBased(18.sp, 34.sp, 1.sp),
+            autoSize = TextAutoSize.StepBased(18.sp, 28.sp, 1.sp),
         )
         val paused = s.pausedAt != null
-        Row(
-            Modifier.heightIn(min = 48.dp).clickable(onClickLabel = if (paused) "Weiterlaufen lassen" else "Zeit anhalten") { vm.togglePause() },
-            Arrangement.spacedBy(4.dp),
-            Alignment.CenterVertically,
-        ) {
-            Num(clock(s.elapsedMs(rememberNow()) / 1000), size = 22.sp, color = if (paused) C.Bernstein else C.Leise)
-            LineIcon(if (paused) Icons.PLAY else Icons.PAUSE, 16.dp, if (paused) C.Bernstein else C.Leise)
-        }
+        Num(clock(s.elapsedMs(rememberNow()) / 1000) + if (paused) ", angehalten" else "", size = 18.sp, color = if (paused) C.Bernstein else C.Leise)
     }
-    SmallButton("Beenden", height = 48.dp, size = 15.sp, padding = 18.dp, radius = 24.dp) { vm.sheet = { EndSheet(vm) } }
+    IconButton(
+        if (vm.muted) Icons.MUTED else Icons.SOUND,
+        if (vm.muted) "Töne einschalten" else "Töne stumm schalten",
+        tint = if (vm.muted) C.Leise else C.Text,
+    ) { vm.mute(!vm.muted) }
+    IconButton(Icons.MENU, "Menü") { vm.sheet = { WorkoutMenu(vm) } }
+}
+
+@Composable
+private fun WorkoutMenu(vm: AppViewModel) {
+    val paused = vm.running.session?.pausedAt != null
+    Column {
+        MenuRow(Icons.SETTINGS, "Einstellungen") { vm.open(Screen.Options) }
+        MenuRow(if (paused) Icons.PLAY else Icons.PAUSE, if (paused) "Zeit weiterlaufen lassen" else "Zeit anhalten") {
+            vm.togglePause()
+            vm.sheet = null
+        }
+        Box(Modifier.padding(vertical = 8.dp)) { Divider() }
+        MenuRow(Icons.STOP, "Training beenden", C.Lachs) { vm.askToEnd { EndSheet(vm) } }
+    }
 }
 
 @Composable
@@ -208,28 +237,14 @@ private fun ExerciseHead(vm: AppViewModel, s: ActiveSession, item: ActiveItem, e
     Arrangement.spacedBy(6.dp),
 ) {
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-        Text(
-            exercise.name,
-            Modifier.weight(1f).clickable(onClickLabel = "Anleitung öffnen") { vm.open(Screen.ExerciseInfo(exercise.id)) },
-            // Lange Namen wie Negativbankdrücken trennt Android an der Silbe.
-            style = TextStyle(
-                C.Text, 24.sp, FontWeight.SemiBold, fontFamily = Barlow, lineHeight = 28.sp,
-                localeList = LocaleList("de"), hyphens = Hyphens.Auto, lineBreak = LineBreak.Paragraph,
-            ),
-        )
-        val history = { vm.open(Screen.ExerciseInfo(exercise.id, history = true)) }
-        // Bei großer Schrift bliebe dem Namen neben dem Text zu wenig Platz.
-        if (LocalDensity.current.fontScale > 1.1f) {
-            IconButton(Icons.HISTORY, "Verlauf", onClick = history)
-        } else {
-            SmallButton("Verlauf", icon = Icons.HISTORY, height = 48.dp, padding = 14.dp, size = 15.sp, radius = 24.dp, onClick = history)
-        }
+        ExerciseName(exercise.name, 23.sp, FontWeight.SemiBold, Modifier.weight(1f).clickable(onClickLabel = "Anleitung öffnen") { vm.open(Screen.ExerciseInfo(exercise.id)) })
+        IconButton(Icons.HISTORY, "Verlauf") { vm.open(Screen.ExerciseInfo(exercise.id, history = true)) }
         IconButton(Icons.MORE, "Mehr zu dieser Übung") { vm.sheet = { ExerciseMenu(vm) } }
     }
     val goal = item.maxGoal
     T(
         "Übung ${s.current + 1} von ${s.items.size}, " +
-            if (goal != null) "Max-Versuch auf $goal Wdh." else "${repRange(item.repMin, item.repMax)} ${if (exercise.timed) "Sekunden" else "Wiederholungen"}",
+            if (goal != null) "Max-Versuch auf $goal Wdh." else "${repRange(item.repMin, item.repMax)} ${exercise.repUnit}",
         size = 15.sp,
         color = if (goal != null) C.Bernstein else C.Leise,
     )
@@ -303,7 +318,7 @@ private fun NoteSheet(vm: AppViewModel, item: ActiveItem) {
 }
 
 @Composable
-private fun Sets(vm: AppViewModel, s: ActiveSession, item: ActiveItem, exercise: Exercise, quiet: Boolean) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+private fun Sets(vm: AppViewModel, s: ActiveSession, item: ActiveItem, exercise: Exercise, say: Say?, controls: Boolean) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
     val open = item.openIndex
     val failed = item.sets.any { it.state == SetState.FEHLVERSUCH }
     if (failed && !item.done) {
@@ -320,12 +335,19 @@ private fun Sets(vm: AppViewModel, s: ActiveSession, item: ActiveItem, exercise:
     }
     if (open >= 0) {
         val view = remember { BringIntoViewRequester() }
-        // Beim ersten Satz bleibt die Übungsleiste oben sichtbar.
-        LaunchedEffect(open) { if (open > 0) view.bringIntoView() }
+        var size by remember { mutableStateOf(IntSize.Zero) }
+        val shade = with(LocalDensity.current) { 28.dp.toPx() }
+        // Die Karte bleibt ganz sichtbar, auch wenn unten eine Blase oder die Pausenknöpfe dazukommen. Beim ersten Satz bleibt sonst die Übungsleiste oben stehen.
+        LaunchedEffect(open, say?.title, controls, size) {
+            if (open == 0 && say == null && !controls) return@LaunchedEffect
+            // Erst nach dem Umbruch steht fest, wie viel Platz über der Blase bleibt.
+            repeat(2) { withFrameNanos {} }
+            view.bringIntoView(Rect(0f, 0f, size.width.toFloat(), size.height + shade))
+        }
         val set = item.sets[open]
         val before = if (set.kind == SetKind.ARBEIT && !s.deload) last?.getOrNull(item.setNumber(open) - 1) else null
-        Box(Modifier.bringIntoViewRequester(view)) {
-            CurrentSet(vm, s.current, open, item, set, exercise, before?.let(Rules::oneRepMax), quiet)
+        Box(Modifier.bringIntoViewRequester(view).onSizeChanged { size = it }) {
+            CurrentSet(vm, s.current, open, item, set, exercise, before?.let(Rules::oneRepMax), quiet = say != null)
         }
         Column { item.sets.forEachIndexed { i, next -> if (i > open) SetRow(i, item, next, columns) { vm.reopenSet(i) } } }
     }
@@ -391,6 +413,7 @@ private fun SetRow(index: Int, item: ActiveItem, set: ActiveSet, columns: SetCol
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CurrentSet(vm: AppViewModel, itemIndex: Int, index: Int, item: ActiveItem, set: ActiveSet, exercise: Exercise, before: Double?, quiet: Boolean) {
     val step = vm.data.settings.incUpper.coerceAtLeast(0.25)
@@ -400,11 +423,13 @@ private fun CurrentSet(vm: AppViewModel, itemIndex: Int, index: Int, item: Activ
     Card(
         if (set.kind == SetKind.VERSUCH) Modifier.border(2.dp, C.Bernstein, RoundedCornerShape(20.dp)) else Modifier,
         color = C.Knopf,
-        gap = 16.dp,
-        bottom = if (set.kind == SetKind.ARBEIT) 14.dp else 20.dp,
+        gap = 10.dp,
+        vertical = 16.dp,
+        bottom = if (set.kind == SetKind.ARBEIT) 10.dp else 16.dp,
+        side = 12.dp,
     ) {
-        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp)) {
-            T(item.setLabel(index), Modifier.weight(1f).alignByBaseline(), 16.sp, weight = FontWeight.SemiBold)
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), Arrangement.spacedBy(6.dp)) {
+            T(item.setLabel(index), Modifier.weight(1f).alignByBaseline(), 17.sp, weight = FontWeight.SemiBold)
             if (!exercise.timed && set.kind != SetKind.AUFWAERMEN && set.kg > 0) {
                 val max = Rules.oneRepMax(set.kg, set.reps)
                 Num(rm.label, Modifier.alignByBaseline(), 16.sp, C.Leise)
@@ -413,75 +438,53 @@ private fun CurrentSet(vm: AppViewModel, itemIndex: Int, index: Int, item: Activ
                 if (change.isNotEmpty()) Num(change, Modifier.alignByBaseline().semantics { contentDescription = "$change kg zum letzten Mal" }, 18.sp)
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-            val weight = if (exercise.bodyweight) "Zusatzgewicht" else "Gewicht"
-            Stepper(
-                kgText(set.kg), "kg", weight, Modifier.weight(1f),
-                onMinus = { edit { it.copy(kg = (it.kg - step).coerceAtLeast(0.0)) } },
-                onPlus = { edit { it.copy(kg = it.kg + step) } },
-                onType = {
-                    vm.sheet = {
-                        NumberSheet(weight, "kg", kgText(set.kg)) { v ->
-                            edit { it.copy(kg = v.coerceAtMost(999.0)) }
-                            vm.sheet = null
-                        }
-                    }
-                },
-            )
-            val repStep = if (exercise.timed) 5 else 1
-            val reps = if (exercise.timed) "Sekunden" else "Wiederholungen"
-            Stepper(
-                "${set.reps}", exercise.repUnit, reps, Modifier.weight(1f),
-                onMinus = { edit { it.copy(reps = (it.reps - repStep).coerceAtLeast(1)) } },
-                onPlus = { edit { it.copy(reps = it.reps + repStep) } },
-                onType = {
-                    vm.sheet = {
-                        NumberSheet(reps, exercise.repUnit, "${set.reps}") { v ->
-                            edit { it.copy(reps = v.toInt().coerceIn(1, 999)) }
-                            vm.sheet = null
-                        }
-                    }
-                },
-            )
+        // Ein anderer Satz beginnt frisch, auch wenn gerade noch getippt wurde.
+        key(item.id, index) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                NumberWheel(
+                    set.kg, step, 0.0, if (exercise.bodyweight) "kg extra" else "kg", if (exercise.bodyweight) "Zusatzgewicht" else "Gewicht", Modifier.weight(1f),
+                    onStep = { n -> edit { it.copy(kg = (it.kg + n * step).coerceIn(0.0, 999.0)) } },
+                    onType = { v -> edit { it.copy(kg = v) } },
+                )
+                val repStep = if (exercise.timed) 5 else 1
+                NumberWheel(
+                    set.reps.toDouble(), repStep.toDouble(), 1.0, exercise.repUnit, if (exercise.timed) "Sekunden" else "Wiederholungen", Modifier.weight(1f),
+                    onStep = { n -> edit { it.copy(reps = (it.reps + n * repStep).coerceIn(1, 999)) } },
+                    onType = { v -> edit { it.copy(reps = v.roundToInt()) } },
+                )
+            }
         }
         val kg = set.tipKg
         val reps = set.tipReps
         // Es redet immer nur einer: Neben Lob oder Vorschlag wartet der Gewichtstipp.
         if (!quiet && kg != null && reps != null && (kg != set.kg || reps != set.reps)) {
-            Tip(grafWidth = 46.dp, horizontal = 0.dp, vertical = 0.dp) {
+            Tip(Modifier.padding(vertical = 4.dp), grafWidth = 46.dp, horizontal = 0.dp, vertical = 0.dp) {
                 val max = if (exercise.timed) null else Rules.oneRepMax(kg, reps)
                 val stronger = if (max != null && before != null) Rules.strongerFrom(kg, reps, item.repMax, before) else null
-                val head = @Composable {
-                    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp)) {
-                        Num("Heute " + setText(exercise, kg, reps).replace(' ', '\u00A0'), Modifier.weight(1f).alignByBaseline(), 19.sp, C.Nacht, FontWeight.SemiBold, maxLines = 2)
-                        if (max != null) {
-                            Num(rm.label, Modifier.alignByBaseline(), 14.sp, C.Nacht)
-                            Num(oneDigit(rm.of(max)), Modifier.alignByBaseline(), 19.sp, C.Nacht, FontWeight.SemiBold)
+                val words = @Composable { modifier: Modifier ->
+                    Column(modifier) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Num(setText(exercise, kg, reps).replace(' ', '\u00A0'), size = 20.sp, color = C.Nacht, weight = FontWeight.SemiBold)
+                            if (max != null) Num("${rm.label}\u00A0${oneDigit(rm.of(max))}", Modifier.align(Alignment.CenterVertically), 15.sp, C.Nacht)
                         }
+                        T(stronger?.let { "Ab $it Wdh. stärker" } ?: set.tipReason, size = 13.sp, color = C.Nacht)
                     }
                 }
-                val reason = @Composable { modifier: Modifier -> T(stronger?.let { "Ab $it Wdh. stärker" } ?: set.tipReason, modifier, 14.sp, C.Nacht) }
                 val take = @Composable { modifier: Modifier ->
-                    SmallButton("Übernehmen", modifier, color = C.Nacht, height = 48.dp, padding = 8.dp, size = 13.sp, radius = 13.dp) {
+                    SmallButton("Übernehmen", modifier, color = C.Nacht, height = 48.dp, padding = 9.dp, size = 13.sp, radius = 13.dp) {
                         vm.editSet(itemIndex, index) { it.copy(kg = kg, reps = reps, source = "Vorschlag übernommen", tipKg = null, tipReps = null) }
                     }
                 }
                 // Bei großer Schrift passt der Knopf nicht neben den Text.
                 if (LocalDensity.current.fontScale > 1.1f) {
                     Column(Modifier.padding(6.dp), Arrangement.spacedBy(6.dp)) {
-                        Column(Modifier.padding(horizontal = 8.dp)) {
-                            head()
-                            reason(Modifier)
-                        }
+                        words(Modifier.padding(horizontal = 8.dp))
                         take(Modifier.fillMaxWidth())
                     }
                 } else {
-                    Column(Modifier.padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 6.dp), Arrangement.spacedBy(4.dp)) {
-                        Box(Modifier.padding(end = 8.dp)) { head() }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            reason(Modifier.weight(1f))
-                            take(Modifier)
-                        }
+                    Row(Modifier.padding(start = 12.dp, end = 5.dp, top = 5.dp, bottom = 5.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
+                        words(Modifier.weight(1f))
+                        take(Modifier)
                     }
                 }
             }
@@ -533,50 +536,64 @@ private fun RpeSheet() {
     }
 }
 
+/** Der Hauptknopf ist immer da. Die Restzeit hat links daneben ihren eigenen Platz. */
 @Composable
-private fun Actions(vm: AppViewModel, s: ActiveSession, item: ActiveItem) = Column(Modifier.padding(top = 12.dp, bottom = 24.dp)) {
+private fun Actions(vm: AppViewModel, s: ActiveSession, item: ActiveItem, controls: Boolean, onControls: (Boolean) -> Unit) = Column(
+    Modifier.padding(top = 12.dp, bottom = 24.dp),
+    Arrangement.spacedBy(12.dp),
+) {
     val ends = s.restEndsAt
-    when {
-        ends != null -> RestBar(vm, s.restStartedAt ?: ends, ends)
-        !item.done -> {
-            if (item.sets[item.openIndex].kind == SetKind.VERSUCH) {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    BigButton("Geschafft", Modifier.weight(1f), C.Bernstein, C.Nacht) { vm.finishSet(SetState.FERTIG) }
-                    BigButton("Nicht geschafft", Modifier.weight(1f), C.Knopf, C.Text) { vm.finishSet(SetState.FEHLVERSUCH) }
-                }
-            } else {
-                BigButton("${item.setLabel(item.openIndex)} fertig") { vm.finishSet(SetState.FERTIG) }
-            }
+    val resting = ends != null && restSeconds(ends, rememberNow()) > 0
+    LaunchedEffect(resting) { if (!resting) onControls(false) }
+    if (resting && controls) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SmallButton("−15", Modifier.weight(1f), height = 48.dp, padding = 4.dp, radius = 14.dp) { vm.changeRest(-15) }
+            SmallButton("+15", Modifier.weight(1f), height = 48.dp, padding = 4.dp, radius = 14.dp) { vm.changeRest(15) }
+            SmallButton("Pause beenden", Modifier.weight(1.6f), height = 48.dp, padding = 4.dp, radius = 14.dp) { vm.continueAfterRest() }
         }
-        s.items.all { it.done } -> BigButton("Training abschließen") { vm.finishSession() }
-        else -> BigButton("Nächste Übung") { vm.nextItem()?.let(vm::select) }
+    }
+    val open = item.openIndex
+    val attempt = open >= 0 && item.sets[open].kind == SetKind.VERSUCH
+    val chip = @Composable { modifier: Modifier ->
+        if (ends != null && resting) RestChip(s.restStartedAt ?: ends, ends, controls, modifier) { onControls(!controls) }
+    }
+    // Neben zwei Knöpfen bliebe der Zeit zu wenig Platz.
+    if (attempt) chip(Modifier.fillMaxWidth())
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (!attempt) chip(Modifier.width(112.dp))
+        when {
+            attempt -> {
+                BigButton("Geschafft", Modifier.weight(1f), C.Bernstein, C.Nacht) { vm.finishSet(SetState.FERTIG) }
+                BigButton("Nicht geschafft", Modifier.weight(1f), C.Knopf, C.Text) { vm.finishSet(SetState.FEHLVERSUCH) }
+            }
+            open >= 0 -> BigButton("${item.setLabel(open)} ${if (item.sets[open].before != null) "sichern" else "fertig"}", Modifier.weight(1f)) { vm.finishSet(SetState.FERTIG) }
+            s.items.all { it.done } -> BigButton("Training abschließen", Modifier.weight(1f)) { vm.finishSession() }
+            else -> BigButton("Nächste Übung", Modifier.weight(1f)) { vm.nextItem()?.let(vm::select) }
+        }
     }
 }
 
+/** Nur die Zeit. Antippen klappt darüber die Knöpfe auf. */
 @Composable
-private fun RestBar(vm: AppViewModel, startedAt: Long, endsAt: Long) {
+private fun RestChip(startedAt: Long, endsAt: Long, open: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val now = rememberNow()
-    val seconds = restSeconds(endsAt, now)
-    val left = if (endsAt > startedAt) ((endsAt - now).toFloat() / (endsAt - startedAt)).coerceIn(0f, 1f) else 0f
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(C.Rot)) {
-        Box(Modifier.fillMaxWidth().height(6.dp).background(C.DunkelRot)) { Box(Modifier.fillMaxWidth(left).height(6.dp).background(Color.White)) }
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp),
-            Arrangement.spacedBy(6.dp),
-            Alignment.CenterVertically,
-        ) {
-            SmallButton("−15", Modifier.width(52.dp), color = C.DunkelRot, textColor = Color.White, padding = 0.dp, size = 15.sp, radius = 26.dp) { vm.changeRest(-15) }
-            // Die Restzeit schrumpft lieber, als abgeschnitten zu werden.
-            BasicText(
-                clock(seconds),
-                Modifier.weight(1f).semantics { contentDescription = "Pause ${clock(seconds)}" },
-                TextStyle(Color.White, fontWeight = FontWeight.SemiBold, fontFamily = BarlowCondensed, textAlign = TextAlign.Center),
-                maxLines = 1,
-                autoSize = TextAutoSize.StepBased(20.sp, 46.sp, 1.sp),
-            )
-            SmallButton("+15", Modifier.width(52.dp), color = C.DunkelRot, textColor = Color.White, padding = 0.dp, size = 15.sp, radius = 26.dp) { vm.changeRest(15) }
-            SmallButton("Weiter", color = Color.White, textColor = C.Nacht, padding = 14.dp, radius = 26.dp) { vm.continueAfterRest() }
-        }
+    val capsule = remember { TimerCapsule() }
+    val time = clock(restSeconds(endsAt, now))
+    Box(
+        modifier.height(60.dp).clip(CircleShape)
+            .clickable(role = Role.Button, onClickLabel = if (open) "Knöpfe ausblenden" else "Pause ändern", onClick = onClick)
+            .semantics(mergeDescendants = true) { contentDescription = "Restzeit $time" }
+            .drawBehind { drawIntoCanvas { capsule.draw(it.nativeCanvas, size.width, size.height, 3.dp.toPx(), restLeft(startedAt, endsAt, now)) } },
+        Alignment.Center,
+    ) {
+        // Die Restzeit schrumpft lieber, als abgeschnitten zu werden.
+        BasicText(
+            time,
+            Modifier.padding(horizontal = 14.dp),
+            TextStyle(C.Text, fontWeight = FontWeight.SemiBold, fontFamily = BarlowCondensed),
+            maxLines = 1,
+            autoSize = TextAutoSize.StepBased(16.sp, 28.sp, 1.sp),
+        )
     }
 }
 

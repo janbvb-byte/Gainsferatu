@@ -1,15 +1,6 @@
 package de.gainsferatu.app.ui
 
-import androidx.compose.foundation.border
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -17,7 +8,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,57 +25,8 @@ import de.gainsferatu.app.data.PlanDay
 import de.gainsferatu.app.data.PlanItem
 import de.gainsferatu.app.data.newId
 import de.gainsferatu.app.domain.Rules
-import java.time.LocalDate
 
 internal fun count(n: Int, one: String, many: String) = "$n ${if (n == 1) one else many}"
-
-@Composable
-fun PlansScreen(vm: AppViewModel) {
-    val standard = vm.data.standardPlan
-    Page(
-        "Pläne",
-        onBack = { vm.back() },
-        gap = 16.dp,
-        bottom = {
-            SmallButton("Plan importieren", Modifier.fillMaxWidth(), Icons.IMPORT) { vm.openImport() }
-            BigButton("Plan erstellen") {
-                vm.draft = Plan(name = "Neuer Plan", days = listOf(PlanDay(name = "Tag 1")))
-                vm.open(Screen.PlanEdit)
-            }
-        },
-    ) {
-        vm.data.plans.forEach { plan -> PlanRow(vm, plan, plan.id == standard?.id) }
-        T("Der Plan mit dem Punkt ist dein Standard. Mit dem Pfeil änderst du ihn.", size = 15.sp, color = C.Leise)
-        Tip("Du hast einen Plan in Alpha Progression? Teil ihn dort, wähl Gainsferatu, und ich lese ihn ein.")
-    }
-}
-
-/** Antippen macht den Plan zum Standard, der Pfeil öffnet ihn zum Ändern. */
-@Composable
-private fun PlanRow(vm: AppViewModel, plan: Plan, on: Boolean) = Row(
-    Modifier.fillMaxWidth().heightIn(min = 96.dp).clip(RoundedCornerShape(20.dp)).background(if (on) C.Knopf else C.Karte)
-        .clickable(role = Role.RadioButton, onClickLabel = "Als Standard wählen") { vm.makeStandard(plan.id) }
-        .semantics { selected = on }.padding(start = 20.dp, end = 8.dp, top = 16.dp, bottom = 16.dp),
-    Arrangement.spacedBy(16.dp),
-    Alignment.CenterVertically,
-) {
-    Box(Modifier.size(24.dp).border(2.dp, if (on) C.Text else C.Leise, CircleShape), Alignment.Center) {
-        if (on) Box(Modifier.size(12.dp).background(C.Text, CircleShape))
-    }
-    Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
-        T(plan.name, size = 18.sp, weight = FontWeight.SemiBold)
-        val week = Rules.weekIndex(plan, LocalDate.now())
-        T(
-            if (on && plan.cycleStart != null) "Standard, Woche ${week + 1} von ${plan.loadWeeks + 1}"
-            else (if (on) "Standard, " else "") + "${count(plan.days.size, "Tag", "Tage")}, ${plan.loadWeeks + 1} Wochen",
-            size = 15.sp, color = C.Leise,
-        )
-    }
-    IconButton(Icons.NEXT, "${plan.name} bearbeiten", color = Color.Transparent, tint = C.Leise) {
-        vm.draft = plan
-        vm.open(Screen.PlanEdit)
-    }
-}
 
 /** Zurück aus dem Editor. Bei ungespeicherten Änderungen wird nachgefragt. */
 fun leavePlanEditor(vm: AppViewModel) {

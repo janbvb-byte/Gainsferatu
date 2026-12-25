@@ -311,6 +311,8 @@ data class ActiveSet(
     val band: Band? = null,
     /** Worauf es bei einem Zusatzsatz ankommt. */
     val hint: String = "",
+    /** Wie der Satz ausging, bevor er zum Ändern geöffnet wurde. Null, wenn er gerade nicht geändert wird. */
+    val before: SetState? = null,
 )
 
 @Serializable
@@ -339,10 +341,10 @@ data class ActiveItem(
     val openIndex: Int get() = sets.indexOfFirst { it.state == SetState.OFFEN }
     val done: Boolean get() = openIndex < 0
     val skipped: Boolean get() = sets.isNotEmpty() && sets.all { it.state == SetState.AUSGELASSEN }
-    val untouched: Boolean get() = sets.all { it.state == SetState.OFFEN }
+    val untouched: Boolean get() = sets.all { it.state == SetState.OFFEN && it.before == null }
 
     /** Runden im Supersatz. Was vor dem Ersetzen mit der alten Übung geschafft war, zählt mit. */
-    val rounds: Int get() = movedSets + sets.count { it.kind == SetKind.ARBEIT && it.state != SetState.OFFEN }
+    val rounds: Int get() = movedSets + sets.count { it.kind == SetKind.ARBEIT && (it.state != SetState.OFFEN || it.before != null) }
     val workCount: Int get() = sets.count { it.kind == SetKind.ARBEIT }
 
     /** Wievielter Satz seiner Art, ab 1. Aufwärmsätze zählen getrennt. */
@@ -369,6 +371,7 @@ data class ActiveSession(
     val current: Int = 0,
     val pausedAt: Long? = null,
     val pausedTotal: Long = 0,
+    /** Ende der laufenden Pause. Ist die Zeit schon vorbei, gilt sie als beendet. */
     val restEndsAt: Long? = null,
     val restStartedAt: Long? = null,
     /** Nur gesetzt, wenn diese Einheit nicht am Ort des Plans stattfindet. */

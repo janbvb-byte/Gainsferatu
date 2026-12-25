@@ -7,6 +7,8 @@
         android:name="android.permission.SCHEDULE_EXACT_ALARM"
         android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Schwebender Timer während der Pause. Erlauben muss man ihn selbst. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- Nur für den Plan-Import per Link. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
