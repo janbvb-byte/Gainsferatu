@@ -134,6 +134,15 @@ fun Uhr(dark: Boolean = false, minute: Long = 0) = BoxWithConstraints(Modifier.f
     }
 }
 
+/** Die Uhr-App wurde am Handy installiert und hat dort die Handy-App ersetzt. */
+@Composable
+fun WrongDevice() = Box(Modifier.fillMaxSize().background(Color.Black).padding(32.dp), Alignment.Center) {
+    T(
+        "Das ist die Uhr-App.\n\nInstalliere hier die Handy-App einfach darüber, ohne etwas zu deinstallieren. Deine Trainings bleiben erhalten.",
+        size = 18f, lines = 12,
+    )
+}
+
 /** Aktuelle Uhrzeit, solange [until] nicht erreicht ist. */
 @Composable
 private fun ticking(until: Long?): Long {

@@ -3,6 +3,7 @@ package de.gainsferatu.uhr
 import android.app.AlarmManager
 import android.app.Application
 import android.app.NotificationManager
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Looper
@@ -35,6 +36,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.Robolectric
 import java.io.File
 
 /** Bedient die Uhr-App in der Größe der Galaxy Watch 6 mit 44 mm. Bilder liegen danach unter build/screenshots. */
@@ -49,6 +51,7 @@ class UhrTest {
     val fresh = object : ExternalResource() {
         override fun before() {
             val app: Application = RuntimeEnvironment.getApplication()
+            shadowOf(app.packageManager).setSystemFeature(PackageManager.FEATURE_WATCH, true)
             shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
             Training.link = object : PhoneLink {
                 override fun send(command: WatchCommand, failed: () -> Unit) {
@@ -216,6 +219,13 @@ class UhrTest {
         shot("10-lang")
         show(training().let { t -> t.copy(set = t.set!!.copy(kg = 0.0, kgUnit = "kg extra", band = "mittel", text = "Band mittel × 10")) })
         shot("11-band")
+    }
+
+    @Test
+    fun `Am Handy installiert erklaert sie sich`() {
+        shadowOf(app.packageManager).setSystemFeature(PackageManager.FEATURE_WATCH, false)
+        Robolectric.buildActivity(UhrActivity::class.java).setup()
+        rule.onNodeWithText("Das ist die Uhr-App.", substring = true).assertExists()
     }
 
     @Test

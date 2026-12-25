@@ -13,8 +13,10 @@ android {
         applicationId = "de.gainsferatu.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 17
-        versionName = "0.12.0"
+        // Immer 1000 höher als bei :wear. Beide Apps heißen für Android gleich, und eine niedrigere Nummer lehnt es ab:
+        // So kann die Uhr-APK am Handy nicht mehr aus Versehen diese App ersetzen.
+        versionCode = 1018
+        versionName = "0.12.1"
     }
 
     signingConfigs {

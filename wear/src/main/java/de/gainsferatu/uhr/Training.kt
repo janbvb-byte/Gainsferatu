@@ -89,6 +89,7 @@ object Training {
     private const val PREFS = "uhr"
     private const val LAST = "training"
     private const val ANSWER_MS = 8_000L
+    private const val FIRST_MS = 3_000L
     private val handler = Handler(Looper.getMainLooper())
     private val noAnswer = Runnable { fail() }
 
@@ -146,6 +147,8 @@ object Training {
     fun refresh(context: Context) {
         if (!known) link.load { if (!known) receive(context, it) }
         link.send(WatchCommand(WatchAction.STAND)) { known = true }
+        // Antwortet niemand, soll der Bildschirm nicht schwarz bleiben.
+        handler.postDelayed({ known = true }, FIRST_MS)
     }
 
     /** [wait] sperrt weitere Eingaben, bis das Handy geantwortet hat. [quiet] meldet nicht, wenn es fehlt, dann folgt noch ein "Fertig". */

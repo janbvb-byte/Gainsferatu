@@ -14,8 +14,9 @@ android {
         applicationId = "de.gainsferatu.app"
         minSdk = 30
         targetSdk = 36
-        versionCode = 17
-        versionName = "0.12.0"
+        // Muss unter der Nummer von :app bleiben, siehe dort.
+        versionCode = 18
+        versionName = "0.12.1"
     }
 
     signingConfigs {

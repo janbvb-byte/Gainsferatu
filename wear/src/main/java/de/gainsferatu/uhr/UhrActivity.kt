@@ -44,7 +44,14 @@ class UhrActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (packageManager.hasSystemFeature(PackageManager.FEATURE_WATCH)) lifecycle.addObserver(AmbientLifecycleObserver(this, ambient))
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_WATCH)) {
+            setContent { WrongDevice() }
+            return
+        }
+        // Die Bibliothek dafür bringt die Uhr selbst mit. Fehlt sie, bleibt es bei der normalen Anzeige.
+        if ("com.google.android.wearable" in packageManager.systemSharedLibraryNames.orEmpty()) {
+            lifecycle.addObserver(AmbientLifecycleObserver(this, ambient))
+        }
         if (savedInstanceState == null && !Meldungen.allowed(this) && Build.VERSION.SDK_INT >= 33) {
             askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
