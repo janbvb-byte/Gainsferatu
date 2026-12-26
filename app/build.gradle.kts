@@ -15,8 +15,8 @@ android {
         targetSdk = 36
         // Immer 1000 höher als bei :wear. Beide Apps heißen für Android gleich, und eine niedrigere Nummer lehnt es ab:
         // So kann die Uhr-APK am Handy nicht mehr aus Versehen diese App ersetzen.
-        versionCode = 1021
-        versionName = "1.1.0"
+        versionCode = 1022
+        versionName = "1.2.0"
     }
 
     signingConfigs {

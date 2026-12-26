@@ -3,6 +3,7 @@ package de.gainsferatu.app
 import de.gainsferatu.app.data.AppData
 import de.gainsferatu.app.data.Catalog
 import de.gainsferatu.app.data.Equipment
+import de.gainsferatu.app.data.Exercise
 import de.gainsferatu.app.data.SetKind
 import de.gainsferatu.app.domain.AlphaHistory
 import de.gainsferatu.app.domain.ExerciseMatcher
@@ -81,6 +82,23 @@ class HevyHistoryTest {
         // Dieselbe Uhrzeit aus einer anderen App ist dasselbe Training.
         val alpha = raw.copy(sessions = raw.sessions.map { it.copy(prefix = HistoryImport.ALPHA) })
         assertTrue(HistoryImport.fresh(data, alpha, HistorySpan.MONAT, LocalDate.of(2026, 12, 26), zone).isEmpty())
+    }
+
+    @Test
+    fun `Plan aus dem letzten Training jeder Einheit`() {
+        val raw = HevyHistory.parse(HevyFile.text)
+        val older = raw.sessions[0].let { it.copy(start = it.start.minusDays(7), exercises = it.exercises.take(1)) }
+        val history = raw.copy(sessions = raw.sessions + older)
+        val names = raw.sessions.flatMap { s -> s.exercises.map { it.name } }.distinct().associateWith { ExerciseMatcher.match(it.name, it.equipment, emptyList()).exercise }
+        fun plan(map: Map<RawName, Exercise>) = HistoryImport.plan(history, HistorySpan.MONAT, LocalDate.of(2026, 12, 26), map)
+        val days = plan(names)
+        assertEquals(listOf("Beine", "Einheit B"), days.map { it.name })
+        // Aufwärm- und Dropsätze gehören nicht zum Ziel.
+        assertEquals(listOf(Triple(2, 7, 8), Triple(2, 4, 8), Triple(1, 60, 60)), days[1].items.map { Triple(it.sets, it.repMin, it.repMax) })
+        assertTrue(days[1].items.none { it.superset })
+        assertEquals("Abgewählte Übungen fehlen", 2, plan(names - RawName("Plank"))[1].items.size)
+        val paired = HevyHistory.parse(HevyFile.text.replace("\"Plank\",,", "\"Plank\",1,"))
+        assertEquals(listOf(false, true, false), HistoryImport.plan(paired, HistorySpan.MONAT, LocalDate.of(2026, 12, 26), names)[1].items.map { it.superset })
     }
 
     @Test

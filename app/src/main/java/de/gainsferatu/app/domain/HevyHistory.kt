@@ -72,7 +72,7 @@ object HevyHistory {
                 drop = kind == "dropset" || kind == "drop_set",
                 seconds = reps == null,
             )
-            sessions[key] = session.plus(name(exercise), set)
+            sessions[key] = session.plus(name(exercise), text("superset_id").ifEmpty { null }, set)
         }
         val notes = listOfNotNull(
             when (endurance) {
@@ -87,10 +87,10 @@ object HevyHistory {
         return RawHistory(kept, notes)
     }
 
-    private fun RawSession.plus(name: RawName, set: RawSet): RawSession {
+    private fun RawSession.plus(name: RawName, superset: String?, set: RawSet): RawSession {
         val last = exercises.lastOrNull()
         return copy(
-            exercises = if (last?.name == name) exercises.dropLast(1) + last.copy(sets = last.sets + set) else exercises + RawLogged(name, listOf(set)),
+            exercises = if (last?.name == name) exercises.dropLast(1) + last.copy(sets = last.sets + set) else exercises + RawLogged(name, listOf(set), superset),
         )
     }
 

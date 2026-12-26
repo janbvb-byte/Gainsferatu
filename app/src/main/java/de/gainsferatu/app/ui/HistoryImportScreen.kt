@@ -71,6 +71,16 @@ private fun Preview(vm: AppViewModel, draft: HistoryDraft) {
                 else -> "Bei $unsure Übungen bin ich unsicher. Tipp sie an und wähl die richtigen."
             },
         )
+        val days = remember(draft) { if (draft.raw.sessions.any { it.prefix == HistoryImport.HEVY }) vm.historyPlan().size else 0 }
+        if (days > 0) {
+            Card(vertical = 16.dp) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Heading("Auch als Plan")
+                    T("Ein Tag je Trainingsname, nach dem jeweils letzten Training aus diesem Zeitraum: ${count(days, "Tag", "Tage")}.", size = 15.sp, color = C.Leise)
+                    SmallButton("Plan daraus machen", Modifier.fillMaxWidth(), Icons.IMPORT) { vm.planFromHistory() }
+                }
+            }
+        }
         draft.raw.notes.forEach { T(it, size = 15.sp, color = C.Bernstein) }
         if (sessions.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

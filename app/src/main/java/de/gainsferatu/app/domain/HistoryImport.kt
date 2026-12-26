@@ -30,7 +30,12 @@ data class RawSession(
 /** Gleicher Name und gleiches Gerät heißt gleiche Übung. */
 data class RawName(val name: String, val equipment: Equipment? = null)
 
-data class RawLogged(val name: RawName, val sets: List<RawSet>)
+data class RawLogged(
+    val name: RawName,
+    val sets: List<RawSet>,
+    /** Benachbarte Übungen mit gleicher Angabe waren ein Supersatz. */
+    val superset: String? = null,
+)
 
 data class RawSet(
     /** Bei Körpergewicht das Zusatzgewicht. Unter null heißt mit Unterstützung. */
@@ -82,6 +87,23 @@ object HistoryImport {
 
     fun inSpan(raw: RawHistory, span: HistorySpan, today: LocalDate): List<RawSession> =
         raw.sessions.filter { span.contains(it.start.toLocalDate(), today) }
+
+    /** Je Trainingsname ein Tag nach dem letzten Training aus dem Zeitraum, das älteste zuerst. */
+    fun plan(raw: RawHistory, span: HistorySpan, today: LocalDate, exercises: Map<RawName, Exercise>): List<RawDay> =
+        inSpan(raw, span, today).groupBy { it.title.trim().lowercase() }.values
+            .map { same -> same.maxBy { it.start } }
+            .sortedBy { it.start }
+            .map { s -> RawDay(s.title.trim().ifEmpty { "Training" }, planItems(s.exercises, exercises)) }
+            .filter { it.items.isNotEmpty() }
+
+    private fun planItems(logged: List<RawLogged>, exercises: Map<RawName, Exercise>): List<RawItem> {
+        val kept = logged.mapNotNull { e ->
+            val exercise = exercises[e.name] ?: return@mapNotNull null
+            val work = e.sets.filter { it.reps > 0 && !it.warmup && !it.drop && (!it.seconds || exercise.timed) }.map { it.reps }
+            if (work.isEmpty()) null else e to PlanImport.item(e.name.name, e.name.equipment, work.size, work.min(), work.max(), null)
+        }
+        return kept.mapIndexed { i, (e, item) -> item.copy(superset = e.superset != null && kept.getOrNull(i + 1)?.first?.superset == e.superset) }
+    }
 
     /** Übungen ohne Zuordnung bleiben draußen, Einheiten ohne übrige Sätze auch. */
     fun apply(data: AppData, sessions: List<RawSession>, exercises: Map<RawName, String>, zone: ZoneId = ZoneId.systemDefault()): Result {

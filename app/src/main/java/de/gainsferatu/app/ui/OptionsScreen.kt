@@ -69,7 +69,7 @@ fun OptionsScreen(vm: AppViewModel, onExport: () -> Unit, onSaveFile: () -> Unit
         Card {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Heading("Bisherige Trainings übernehmen")
-                T("Sätze, Gewichte und Wiederholungen aus Alpha Progression oder Hevy. Du wählst den Zeitraum.", size = 15.sp, color = C.Leise)
+                T("Sätze, Gewichte und Wiederholungen aus Alpha Progression oder Hevy. Du wählst den Zeitraum. Aus Hevy entsteht auf Wunsch auch ein Plan.", size = 15.sp, color = C.Leise)
                 SmallButton("Trainings übernehmen", Modifier.fillMaxWidth(), Icons.IMPORT) { vm.openHistory() }
             }
         }
