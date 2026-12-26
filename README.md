@@ -42,7 +42,7 @@ Der `versionCode` der Handy-App muss immer höher sein als der der Uhr-App, sons
 - `data/`: Datenmodell, Übungskatalog, Speichern als JSON, Umzugsdatei
 - `domain/Rules.kt`: Rechenregeln für Vorschläge, Maximum, Deload, Kalorien
 - `domain/PlanImport.kt`, `AlphaProgression.kt`, `ExerciseMatcher.kt`: Pläne aus Text, CSV und Alpha Progression lesen
-- `domain/AlphaHistory.kt`, `HistoryImport.kt`: bisherige Trainings aus der Workouts-Datei von Alpha Progression übernehmen
+- `domain/AlphaHistory.kt`, `HevyHistory.kt`, `HistoryImport.kt`: bisherige Trainings aus der Workouts-Datei von Alpha Progression oder Hevy übernehmen
 - `domain/NextTime.kt`: Tipps fürs nächste Mal aus den Antworten nach dem Training
 - `domain/WeekAdvice.kt`: Empfehlungen für die nächste Woche
 - `health/`, `domain/HealthMerge.kt`: Daten der Uhr aus Health Connect lesen und zusammenführen

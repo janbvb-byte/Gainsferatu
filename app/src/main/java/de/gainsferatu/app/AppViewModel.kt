@@ -58,6 +58,7 @@ import de.gainsferatu.app.domain.ExerciseMatcher
 import de.gainsferatu.app.domain.HealthMerge
 import de.gainsferatu.app.domain.HealthFeed
 import de.gainsferatu.app.domain.HealthSnapshot
+import de.gainsferatu.app.domain.HevyHistory
 import de.gainsferatu.app.domain.HistoryImport
 import de.gainsferatu.app.domain.HistorySpan
 import de.gainsferatu.app.domain.Match
@@ -1418,14 +1419,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (screen != Screen.HistoryImport) open(Screen.HistoryImport)
     }
 
-    /** Eine Datei kann einen Plan oder die Trainings aus Alpha Progression enthalten. */
+    /** Eine Datei kann einen Plan oder die Trainings aus Alpha Progression oder Hevy enthalten. */
     fun readFile(text: String) {
         if (importing) return
-        if (AlphaHistory.matches(text)) {
+        if (AlphaHistory.matches(text) || HevyHistory.matches(text)) {
             openHistory()
             readHistory(text)
         } else if (screen == Screen.HistoryImport) {
-            importError = "Das ist nicht die richtige Datei. Wähl beim Export in Alpha Progression Workouts."
+            importError = "Das ist nicht die richtige Datei. Wähl beim Export in Alpha Progression oder Hevy die Workouts."
         } else {
             if (screen !is Screen.PlanImport) openImport()
             readPlan(text)
@@ -1438,9 +1439,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val custom = data.customExercises
                 historyDraft = withContext(Dispatchers.Default) {
-                    val raw = AlphaHistory.parse(text)
+                    val raw = if (HevyHistory.matches(text)) HevyHistory.parse(text) else AlphaHistory.parse(text)
                     val names = raw.sessions.flatMap { s -> s.exercises.map { it.name } }.distinct()
-                    HistoryDraft(raw, names.map { HistoryLine(it, ExerciseMatcher.match(it.name, it.equipment, custom)) })
+                    val timed = raw.sessions.flatMap { it.exercises }.groupBy { it.name }.filterValues { all -> all.all { e -> e.sets.all { it.seconds } } }.keys
+                    HistoryDraft(
+                        raw,
+                        names.map { name ->
+                            val match = ExerciseMatcher.match(name.name, name.equipment, custom)
+                            HistoryLine(name, if (match.isNew && name in timed) match.copy(exercise = match.exercise.copy(timed = true)) else match)
+                        },
+                    )
                 }
             } catch (e: PlanImportException) {
                 importError = e.message
