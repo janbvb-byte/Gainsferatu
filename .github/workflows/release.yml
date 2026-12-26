@@ -1,0 +1,45 @@
+name: Release
+
+# Baut beim Veröffentlichen eines Releases beide APKs und hängt sie an.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  apks:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.release.tag_name }}
+      # Fingerabdruck des festen Schlüssels. Ein anderer ließe sich nicht über die alte App installieren.
+      CERT: 05b911c5c3a22b54989682bb9b8508ed79a8a168e1c935edc23bbc3904596d65
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag und Version vergleichen
+        run: |
+          version="${TAG#v}"
+          for module in app wear; do
+            grep -qF "versionName = \"$version\"" "$module/build.gradle.kts" || { echo "::error::$module hat nicht die Version $version"; exit 1; }
+          done
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew assembleRelease
+      - name: APKs benennen und Signatur prüfen
+        run: |
+          version="${TAG#v}"
+          mkdir apks
+          cp app/build/outputs/apk/release/app-release.apk "apks/gainsferatu-$version.apk"
+          cp wear/build/outputs/apk/release/wear-release.apk "apks/gainsferatu-uhr-$version.apk"
+          apksigner="$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)"
+          for apk in apks/*.apk; do
+            "$apksigner" verify --print-certs "$apk" | grep -qF "$CERT" || { echo "::error::$apk hat die falsche Signatur"; exit 1; }
+          done
+      - name: APKs an den Release hängen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" apks/*.apk --clobber

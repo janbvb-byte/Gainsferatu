@@ -19,6 +19,11 @@ E-Mail-Knopf samt Adresse (`Sharing.kt`) heraus. Außerdem ist dann `USE_EXACT_A
 Ob Alpha Progression seine Planseite geändert hat, prüft
 `ALPHA_LINK=<Link> ./gradlew testDebugUnitTest --tests '*AlphaProgressionTest'`.
 
+## Release
+
+Auf GitHub einen Release mit dem Tag `v<versionName>` auf `main` veröffentlichen. `release.yml` baut danach beide APKs und
+hängt sie an. Vorher `versionName` und `versionCode` in `app` und `wear` erhöhen.
+
 ## Uhr-App
 
 `wear/` ist die App für Wear OS (Galaxy Watch 6). Sie hat denselben Paketnamen und Schlüssel wie die Handy-App, sonst
