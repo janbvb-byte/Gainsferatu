@@ -3,7 +3,9 @@ package de.gainsferatu.app.domain
 import de.gainsferatu.app.data.Catalog
 import de.gainsferatu.app.data.Equipment
 import de.gainsferatu.app.data.Exercise
+import de.gainsferatu.app.data.Load
 import de.gainsferatu.app.data.Muscle
+import de.gainsferatu.app.data.load
 
 /** Ergebnis der Suche. Ein neuer Eintrag hat noch keine Kennung und wird erst beim Speichern angelegt. */
 data class Match(val exercise: Exercise, val certain: Boolean) {
@@ -166,7 +168,10 @@ object ExerciseMatcher {
         // So hießen sie bis 0.8.1. Schon angelegte Übungen sollen weiter gefunden werden.
         val before = "${base.name.substringBefore(" am Kabel")} (${wanted.label})"
         custom.firstOrNull { it.name == title || it.name == before }?.let { return Match(it, certain) }
-        return Match(base.copy(id = "", name = title, equipment = wanted, custom = true, spotter = base.spotter && wanted == Equipment.LANGHANTEL), certain)
+        // Die Seiten bleiben, die Zahl der Hanteln richtet sich nach dem Gerät.
+        val pair = wanted == Equipment.KURZHANTEL && (base.equipment != Equipment.KURZHANTEL || base.load.perWeight)
+        val load = Load.entries.first { it.perWeight == pair && it.perSide == base.load.perSide }
+        return Match(base.copy(id = "", ownLoad = load, name = title, equipment = wanted, custom = true, spotter = base.spotter && wanted == Equipment.LANGHANTEL), certain)
     }
 
     private val muscleWords = listOf(

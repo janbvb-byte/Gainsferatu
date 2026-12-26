@@ -7,12 +7,20 @@ import android.media.MediaPlayer
 import androidx.annotation.RawRes
 import androidx.core.content.edit
 
-/** Töne der App. Für einen eigenen Ton genügt es, die Datei in res/raw zu ersetzen. */
-enum class Sound(@param:RawRes val file: Int, val label: String) {
-    PAUSE_ENDE(R.raw.pause_ende, "Pause zu Ende"),
+/** Töne der App. Je Anlass spielt zufällig eine der Dateien aus res/raw. Für einen weiteren Ton genügt ein Eintrag hier. */
+enum class Sound(val label: String, @param:RawRes private vararg val files: Int) {
+    PAUSE_ENDE("Pause zu Ende", R.raw.wecker_1, R.raw.wecker_2, R.raw.wecker_3, R.raw.wecker_4),
 
-    /** Steigerung gegenüber dem letzten Mal. Platzhalter, bis Jan einen eigenen Ton liefert. */
-    ERFOLG(R.raw.erfolg, "Steigerung geschafft"),
+    /** Steigerung gegenüber dem letzten Mal. */
+    ERFOLG("Steigerung geschafft", R.raw.lob_1, R.raw.lob_2, R.raw.lob_3, R.raw.lob_4, R.raw.lob_5),
+    ;
+
+    private var last = 0
+
+    /** Zufällig, aber nie zweimal hintereinander derselbe. */
+    @RawRes
+    @Synchronized
+    fun pick(): Int = files.filter { it != last }.random().also { last = it }
 }
 
 /** Spielt Töne über laufende Musik, ohne sie leiser zu stellen oder anzuhalten. Dafür wird bewusst kein Audiofokus angefragt. */
@@ -37,7 +45,7 @@ object Sounds {
 
     fun play(context: Context, sound: Sound, force: Boolean = false, finished: () -> Unit = {}) {
         if (!force && (muted(context) || !enabled(context, sound))) return finished()
-        val player = MediaPlayer.create(context, sound.file, attributes(context, sound), AudioManager.AUDIO_SESSION_ID_GENERATE) ?: return finished()
+        val player = MediaPlayer.create(context, sound.pick(), attributes(context, sound), AudioManager.AUDIO_SESSION_ID_GENERATE) ?: return finished()
         synchronized(playing) { playing += player }
         fun end() {
             val first = synchronized(playing) { playing.remove(player) }

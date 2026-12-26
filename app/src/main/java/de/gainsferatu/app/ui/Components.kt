@@ -177,6 +177,7 @@ object Icons {
     const val MENU = "M11.3 5a.7 .7 0 1 0 1.4 0a.7 .7 0 1 0 -1.4 0M11.3 12a.7 .7 0 1 0 1.4 0a.7 .7 0 1 0 -1.4 0M11.3 19a.7 .7 0 1 0 1.4 0a.7 .7 0 1 0 -1.4 0"
     const val SOUND = "M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11"
     const val MUTED = "M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM16 9.5l5 5M21 9.5l-5 5"
+    const val DROP = "M3 6h18M6 12h12M9 18h6"
     const val STOP = "M8 6h8a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2H8a2 2 0 0 1 -2 -2V8a2 2 0 0 1 2 -2z"
     const val TROPHY = "M8 4h8v6a4 4 0 0 1 -8 0zM8 6H4c0 3 1 5 4 5M16 6h4c0 3 -1 5 -4 5M12 14v4M8 20h8"
     const val SWAP = "M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4"

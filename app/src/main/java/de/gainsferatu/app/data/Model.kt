@@ -42,6 +42,14 @@ enum class Equipment(val label: String) {
     BAND("Widerstandsband"),
 }
 
+/** Was eine eingetragene Zahl bedeutet und wie oft sie deshalb zum bewegten Gewicht zählt. */
+enum class Load(val label: String, val times: Int, val perWeight: Boolean = false, val perSide: Boolean = false) {
+    GESAMT("Alles zusammen", 1),
+    HANTEL("Je Hantel", 2, perWeight = true),
+    SEITE("Je Seite", 2, perSide = true),
+    HANTEL_SEITE("Je Hantel und Seite", 4, perWeight = true, perSide = true),
+}
+
 @Serializable
 data class Exercise(
     val id: String,
@@ -60,6 +68,8 @@ data class Exercise(
     /** Kniebeugen und Kreuzheben haben einen höheren Energiewert. */
     val heavyLegs: Boolean = false,
     val custom: Boolean = false,
+    /** Nur bei eigenen Übungen selbst gewählt, sonst ergibt es sich in [load]. */
+    val ownLoad: Load? = null,
 ) {
     val lowerBody: Boolean get() = primary.firstOrNull()?.group == MuscleGroup.BEINE
     val bodyweight: Boolean get() = equipment == Equipment.KOERPERGEWICHT
@@ -67,6 +77,10 @@ data class Exercise(
     /** Bänder haben meist keine Kiloangabe, dann zählen nur die Wiederholungen. */
     val weightOptional: Boolean get() = bodyweight || equipment == Equipment.BAND
     val repUnit: String get() = if (timed) "Sek." else "Wdh."
+
+    /** Einheiten beim Eintragen. Sie sagen dazu, ob eine Hantel oder eine Seite gemeint ist. */
+    val kgEntry: String get() = if (bodyweight) "kg extra" else if (load.perWeight) "kg je Hantel" else "kg"
+    val repEntry: String get() = if (load.perSide) "$repUnit je Seite" else repUnit
 }
 
 @Serializable
@@ -130,6 +144,13 @@ enum class SetKind {
 
     /** Vorschlag von Gainsferatu nach dem letzten Satz. Zählt zum Wochenvolumen, aber nicht für Bestwerte und Steigerung. */
     ZUSATZ,
+
+    /** Leichterer Satz ohne Pause direkt nach einem Arbeitssatz. Zählt wie [ZUSATZ]. */
+    DROP,
+    ;
+
+    /** Zählt zum Umfang, aber nicht für Bestwerte. */
+    val extra: Boolean get() = this == ZUSATZ || this == DROP
 }
 
 /** Bandstärke statt Kilogramm. */
@@ -159,6 +180,31 @@ data class LoggedExercise(
 ) {
     val workSets: List<LoggedSet> get() = sets.filter { it.kind == SetKind.ARBEIT && !it.failed }
 }
+
+enum class WarmupKind(val label: String) {
+    LAUFEN("Laufen"),
+    RAD("Fahrradfahren"),
+    STEPPER("Stepper"),
+    RUDERN("Rudermaschine"),
+}
+
+/** Antworten auf die Fragen nach dem Training. Null heißt nicht beantwortet. */
+@Serializable
+data class Feedback(
+    val effort: Effort? = null,
+    val energy: Energy? = null,
+    val rest: RestFeel? = null,
+    /** Leer, wenn nichts wehgetan hat. */
+    val pain: List<String>? = null,
+) {
+    val empty: Boolean get() = effort == null && energy == null && rest == null && pain == null
+}
+
+enum class Effort(val label: String) { LEICHT("Zu leicht"), PASST("Passt"), SCHWER("Zu schwer") }
+
+enum class Energy(val label: String) { MUEDE("Müde"), NORMAL("Normal"), VOLL("Voll da") }
+
+enum class RestFeel(val label: String) { KURZ("Zu kurz"), PASST("Passt"), LANG("Zu lang") }
 
 enum class SessionKind {
     KRAFT,
@@ -190,11 +236,11 @@ data class Session(
     val source: Source = Source.MANUELL,
     val avgPulse: Int? = null,
     val maxPulse: Int? = null,
-) {
-    /** Bewegtes Gewicht ohne Aufwärmsätze und Fehlversuche. */
-    val volume: Double
-        get() = exercises.sumOf { e -> e.sets.filter { it.kind != SetKind.AUFWAERMEN && !it.failed }.sumOf { it.kg * it.reps } }
-}
+    /** Aufwärmen vor der ersten Übung. Es steckt schon in [durationSec]. */
+    val warmupSec: Int = 0,
+    val warmupKind: WarmupKind? = null,
+    val feedback: Feedback? = null,
+)
 
 @Serializable
 data class Measurement(
@@ -247,6 +293,12 @@ data class Settings(
     val restMain: Int = 150,
     val restIsolation: Int = 90,
     val repMax: RepMax = RepMax.EINS,
+    /** Fragen nach dem Training, aus denen Tipps fürs nächste Mal werden. */
+    val askAfter: Boolean = true,
+    /** Was beim Aufwärmen zuletzt gewählt war. */
+    val warmup: Boolean = true,
+    val warmupMin: Int = 10,
+    val warmupKind: WarmupKind = WarmupKind.LAUFEN,
     val mailButton: Boolean = true,
     /** Senkrechte Position des E-Mail-Knopfs, 0 oben bis 1 unten. */
     val mailButtonPos: Float = 0.24f,
@@ -278,6 +330,8 @@ data class AppData(
     val today: Today? = null,
     val coach: CoachMemory = CoachMemory(),
     val cycles: List<Cycle> = emptyList(),
+    /** Einheit, deren Abschluss noch offen ist. So kommen die Fragen auch, wenn auf der Uhr abgeschlossen wurde. */
+    val openSummary: String? = null,
 ) {
     val standardPlan: Plan? get() = plans.firstOrNull { it.id == standardPlanId } ?: plans.firstOrNull()
     val bodyKg: Double? get() = measurements.filter { it.kg != null }.maxByOrNull { it.at }?.kg
@@ -337,6 +391,8 @@ data class ActiveItem(
     val insteadOf: String? = null,
     /** Geht am heutigen Ort nicht, und es gibt keinen passenden Ersatz. */
     val impossible: Boolean = false,
+    /** Offene Sätze, an deren Stelle ein Dropset getreten ist. */
+    val beforeDrop: List<ActiveSet> = emptyList(),
 ) {
     val openIndex: Int get() = sets.indexOfFirst { it.state == SetState.OFFEN }
     val done: Boolean get() = openIndex < 0
@@ -347,6 +403,9 @@ data class ActiveItem(
     val rounds: Int get() = movedSets + sets.count { it.kind == SetKind.ARBEIT && (it.state != SetState.OFFEN || it.before != null) }
     val workCount: Int get() = sets.count { it.kind == SetKind.ARBEIT }
 
+    /** Mitten im Dropset: Es geht ohne Pause und ohne Wechsel weiter. */
+    val dropping: Boolean get() = openIndex > 0 && sets[openIndex].kind == SetKind.DROP && sets[openIndex - 1].state == SetState.FERTIG
+
     /** Wievielter Satz seiner Art, ab 1. Aufwärmsätze zählen getrennt. */
     fun setNumber(index: Int): Int = sets.take(index + 1).count { it.kind == sets[index].kind }
 
@@ -355,8 +414,13 @@ data class ActiveItem(
         SetKind.AUFWAERMEN -> "Aufw. ${setNumber(index)}"
         SetKind.VERSUCH -> "Versuch ${setNumber(index)}"
         SetKind.ZUSATZ -> "Zusatzsatz"
+        SetKind.DROP -> "Drop ${setNumber(index)}"
     }
 }
+
+/** Aufwärmen vor der ersten Übung. Solange [startedAt] leer ist, steht noch die Frage da. Die Zeit läuft als Pause der Einheit. */
+@Serializable
+data class Warmup(val startedAt: Long? = null)
 
 @Serializable
 data class ActiveSession(
@@ -379,6 +443,8 @@ data class ActiveSession(
     val say: Say? = null,
     /** Vorschläge, die Gainsferatu in dieser Einheit schon gemacht hat. */
     val proposals: Int = 0,
+    val warmup: Warmup? = null,
+    val warmupSec: Int = 0,
 ) {
     fun elapsedMs(now: Long): Long = ((pausedAt ?: now) - startedAt - pausedTotal).coerceAtLeast(0)
 
@@ -399,6 +465,7 @@ data class ActiveSession(
         if (current !in items.indices) return null
         val group = supersetOf(current)
         if (group.first == group.last) return null
+        if (items[current].dropping) return current
         return group.filter { !items[it].done }.minByOrNull { items[it].rounds }
     }
 
@@ -435,6 +502,6 @@ data class Backup(
 ) {
     companion object {
         const val APP = "gainsferatu"
-        const val VERSION = 7
+        const val VERSION = 8
     }
 }

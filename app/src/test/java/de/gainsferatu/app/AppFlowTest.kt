@@ -154,7 +154,7 @@ class AppFlowTest {
     /** Von der Startseite zu einem Training. */
     private fun openDay(name: String = "Push A") = rule.onAllNodesWithText(name).onFirst().performScrollTo().performClick()
 
-    private fun startFirst() = rule.runOnUiThread { vm.start(vm.data.standardPlan!!, vm.data.standardPlan!!.days[0], false, null) }
+    private fun startFirst() = rule.runOnUiThread { vm.start(vm.data.standardPlan!!, vm.data.standardPlan!!.days[0], false, null); vm.skipWarmup() }
 
     /** Acht Wochen Verlauf für den Standardplan. */
     private fun history(): AppData {
@@ -199,6 +199,8 @@ class AppFlowTest {
         tap("Training starten")
         shot("03-erholung")
         tap("4")
+        shot("04a-aufwaermen")
+        tap("Nein, gleich trainieren")
         shot("04-einheit")
         val first = vm.running.session!!.items[0].sets[0]
         assertEquals(82.5, first.kg, 0.0)
@@ -253,7 +255,7 @@ class AppFlowTest {
     @Test
     fun `Max-Versuch ersetzt die Saetze und endet nach Fehlversuch`() {
         load()
-        rule.runOnUiThread { vm.start(vm.data.standardPlan!!, vm.data.standardPlan!!.days[0], false, null) }
+        rule.runOnUiThread { vm.start(vm.data.standardPlan!!, vm.data.standardPlan!!.days[0], false, null); vm.skipWarmup() }
         menu("Max-Versuch")
         shot("08-max")
         tap("Aufwärmen starten")
@@ -279,6 +281,7 @@ class AppFlowTest {
         openDay()
         tap("Training starten")
         tap("Ohne Angabe starten")
+        tap("Nein, gleich trainieren")
         shot("12-erste-einheit")
         tapIcon("Gewicht erhöhen")
         tap("Satz 1 fertig")
@@ -474,7 +477,7 @@ class AppFlowTest {
     @Test
     fun `Uebung im Training hinzufuegen und Verlauf oeffnen`() {
         load()
-        rule.runOnUiThread { vm.start(vm.data.standardPlan!!, vm.data.standardPlan!!.days[0], false, null) }
+        rule.runOnUiThread { vm.start(vm.data.standardPlan!!, vm.data.standardPlan!!.days[0], false, null); vm.skipWarmup() }
         rule.runOnUiThread { vm.open(Screen.Library(LibraryMode.EINHEIT)) }
         rule.onNodeWithContentDescription("Suche").performTextInput("butterfly")
         rule.onAllNodesWithText("Butterfly").onFirst().performClick()
@@ -541,7 +544,7 @@ class AppFlowTest {
         val done = vm.data.sessions.last()
         assertEquals(4, done.exercises.single().sets.size)
         assertEquals(1, done.exercises.single().workSets.size)
-        assertEquals(done.exercises.single().workSets.sumOf { it.kg * it.reps }, done.volume, 0.0)
+        assertEquals(done.exercises.single().workSets.sumOf { it.kg * it.reps }, TrainingStats.moved(vm.data, done), 0.0)
     }
 
     @Test
@@ -861,6 +864,7 @@ class AppFlowTest {
 
         tap("Training starten")
         tap("4")
+        tap("Nein, gleich trainieren")
         rule.waitForIdle()
         shot("67-hotel-training")
         assertEquals("Hotel", vm.running.session!!.place!!.name)
@@ -1195,7 +1199,7 @@ class AppFlowTest {
         assertEquals("android.settings.action.MANAGE_OVERLAY_PERMISSION", shadowOf(app).nextStartedActivity.action)
         rule.runOnUiThread { vm.sheet = { de.gainsferatu.app.ui.FloatBlockedSheet(vm, rule.activity) } }
         shot("98-schwebend-gesperrt")
-        rule.runOnUiThread { vm.sheet = null }
+        rule.runOnUiThread { vm.sheet = null; vm.skipWarmup() }
         tap("Satz 1 fertig")
         fun timers() = org.robolectric.shadow.api.Shadow.extract<org.robolectric.shadows.ShadowWindowManagerImpl>(app.getSystemService(android.view.WindowManager::class.java)).views.filterIsInstance<TimerView>()
         rule.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
@@ -1256,6 +1260,7 @@ class AppFlowTest {
         // Supersatz: Klappmesser und Beinheben wechseln sich ab, Pause erst nach dem zweiten.
         rule.runOnUiThread {
             vm.start(plan, plan.days[2], false, null)
+            vm.skipWarmup()
             vm.select(5)
         }
         shot("33-supersatz")
@@ -1348,7 +1353,7 @@ class AppFlowTest {
         val plan = vm.data.standardPlan!!
         val day = plan.days.first { d -> d.items.any { it.useTip } }
         val index = day.items.indexOfFirst { it.useTip }
-        rule.runOnUiThread { vm.start(plan, day, false, null); vm.select(index) }
+        rule.runOnUiThread { vm.start(plan, day, false, null); vm.skipWarmup(); vm.select(index) }
         assertEquals(AppViewModel.ADOPTED, vm.running.session!!.items[index].sets[0].source)
         shot("38-empfehlung-im-training")
         rule.runOnUiThread { vm.finishSet(SetState.FERTIG); vm.finishSession() }
@@ -1408,6 +1413,161 @@ class AppFlowTest {
         rule.runOnUiThread { vm.back(); vm.deleteSession(run.id); vm.syncHealth(force = true) }
         rule.waitForIdle()
         assertTrue(vm.data.sessions.none { it.id == run.id })
+    }
+
+    @Test
+    fun `Aufwaermen laeuft als Zeit herunter und merkt sich Dauer und Geraet`() {
+        load()
+        startWithWarmup()
+        rule.onNodeWithContentDescription("Dauer").assertIsDisplayed()
+        repeat(2) { tapIcon("Dauer erhöhen") }
+        tap("Rudermaschine")
+        val from = System.currentTimeMillis()
+        tap("Ja, Zeit starten")
+        shot("110-aufwaermen-laeuft")
+        assertTrue(vm.running.session!!.restEndsAt!! - from in 719_000L..725_000L)
+        val alarms = shadowOf(app.getSystemService(AlarmManager::class.java))
+        assertEquals(vm.running.session!!.restEndsAt, alarms.peekNextScheduledAlarm()!!.triggerAtMs)
+        val before = vm.running.session!!.restEndsAt!!
+        tap("−1 min")
+        assertEquals(before - 60_000, vm.running.session!!.restEndsAt!!)
+        assertEquals(11, vm.data.settings.warmupMin)
+        rule.runOnUiThread { vm.back() }
+        shot("111-leiste-aufwaermen")
+        rule.runOnUiThread { vm.openWorkout() }
+        tap("Aufgewärmt, weiter")
+        assertNull(vm.running.session!!.warmup)
+        assertNull(vm.running.session!!.restEndsAt)
+        assertNull(alarms.peekNextScheduledAlarm())
+        rule.onNodeWithText("Satz 1 fertig").assertIsDisplayed()
+
+        // Beim nächsten Mal ist beides noch gewählt.
+        rule.runOnUiThread { vm.discardSession() }
+        startWithWarmup()
+        assertEquals("Rudermaschine", vm.data.settings.warmupKind.label)
+        assertEquals(11, vm.data.settings.warmupMin)
+        shot("112-aufwaermen-gemerkt")
+    }
+
+    private fun startWithWarmup() {
+        rule.runOnUiThread { vm.start(vm.data.standardPlan!!, vm.data.standardPlan!!.days[0], false, null) }
+        rule.waitForIdle()
+    }
+
+    private fun drops() = vm.running.session!!.items[vm.running.session!!.current].sets.filter { it.kind == SetKind.DROP }
+
+    @Test
+    fun `Zu Dropset wechseln und zuruecknehmen`() {
+        load()
+        startFirst()
+        tap("Satz 1 fertig")
+        endRest()
+        tapIcon("Mehr zu dieser Übung")
+        shot("113-menue-dropset")
+        tap("Zu Dropset wechseln")
+        rule.waitForIdle()
+        shot("114-dropset")
+        assertEquals(listOf(65.0, 52.5), drops().map { it.kg })
+        assertEquals(4, vm.running.session!!.items[0].sets.size)
+        menu("Dropset entfernen")
+        assertEquals(4, vm.running.session!!.items[0].workCount)
+        assertTrue(vm.running.session!!.items[0].sets.filter { it.state == SetState.OFFEN }.all { it.restSec > 0 })
+
+        menu("Zu Dropset wechseln")
+        rule.runOnUiThread { vm.editSet(0, 1) { it.copy(kg = 100.0) } }
+        tap("Satz 2 fertig")
+        // Ohne Pause weiter, und die Drops richten sich nach dem wirklich bewegten Gewicht.
+        assertNull(vm.running.session!!.restEndsAt)
+        assertEquals(listOf(80.0, 65.0), drops().map { it.kg })
+        shot("115-drop")
+        tap("Drop 1 fertig")
+        assertNull(vm.running.session!!.restEndsAt)
+        tap("Drop 2 fertig")
+        assertNotNull(vm.running.session!!.restEndsAt)
+        assertEquals(1, vm.running.session!!.current)
+        rule.runOnUiThread { vm.finishSession() }
+        shot("116-abschluss-dropset")
+        // Der Plan soll wegen des Dropsets keine Sätze verlieren.
+        assertNull((vm.screen as Screen.Summary).changedDay)
+        assertEquals(2, vm.data.sessions.last().exercises[0].workSets.size)
+    }
+
+    @Test
+    fun `Dropset nach den Saetzen, auch wenn sie schon fertig sind`() {
+        load()
+        startFirst()
+        menu("Dropset nach den Sätzen anfügen")
+        val sets = vm.running.session!!.items[0].sets
+        assertEquals(6, sets.size)
+        assertEquals(listOf(true, true, true, false, false, true), sets.map { it.restSec > 0 })
+        menu("Dropset entfernen")
+        repeat(4) { rule.runOnUiThread { vm.finishSet(SetState.FERTIG); vm.stopRest() } }
+        rule.runOnUiThread { vm.select(0) }
+        menu("Dropset nach den Sätzen anfügen")
+        rule.onNodeWithText("Drop 1 fertig").assertIsDisplayed()
+    }
+
+    @Test
+    fun `Dropset im Supersatz bleibt bis zum letzten Drop bei der Uebung`() {
+        load()
+        startFirst()
+        rule.runOnUiThread {
+            vm.answer(false)
+            val plan = vm.data.standardPlan!!
+            vm.discardSession()
+            vm.updatePlan(plan.id) { p -> p.copy(days = p.days.mapIndexed { i, d -> if (i == 0) d.copy(items = d.items.mapIndexed { j, it -> if (j == 0) it.copy(superset = true) else it }) else d }) }
+        }
+        startFirst()
+        rule.runOnUiThread { vm.switchToDropset() }
+        rule.runOnUiThread { vm.finishSet(SetState.FERTIG) }
+        assertEquals(0, vm.running.session!!.current)
+        repeat(2) { rule.runOnUiThread { vm.finishSet(SetState.FERTIG) } }
+        assertEquals(1, vm.running.session!!.current)
+        assertNull(vm.running.session!!.restEndsAt)
+    }
+
+    @Test
+    fun `Fragen nach dem Training werden Tipps fuers naechste Mal`() {
+        load()
+        startFirst()
+        tap("Satz 1 fertig")
+        rule.runOnUiThread { vm.finishSession() }
+        rule.onNodeWithText("Zu schwer").performScrollTo().performClick()
+        rule.onNodeWithText("Müde").performScrollTo().performClick()
+        rule.onNodeWithText("Ja").performScrollTo().performClick()
+        rule.onNodeWithText("Bei welcher Übung?").performScrollTo()
+        rule.onAllNodesWithText("Bankdrücken").onFirst().performScrollTo().performClick()
+        shot("117-fragen")
+        val feedback = vm.data.sessions.last().feedback!!
+        assertEquals(listOf("bankdruecken"), feedback.pain)
+        rule.onNodeWithText("Das sage ich dir beim nächsten Mal:").performScrollTo()
+        shot("118-fragen-tipps")
+        // Noch nicht mit Fertig geschlossen: Nach einem Neustart steht der Abschluss wieder da.
+        vm.flush()
+        assertTrue(AppViewModel(app).screen is Screen.Summary)
+        rule.runOnUiThread { vm.closeSummary() }
+        assertNull(vm.data.openSummary)
+
+        openDay()
+        shot("119-tipps-vorher")
+        rule.onNodeWithText("Letztes Mal war es zu schwer.", substring = true).assertExists()
+        startFirst()
+        shot("120-schmerz")
+        rule.onNodeWithText("Letztes Mal hat es hier wehgetan.").assertIsDisplayed()
+
+        rule.runOnUiThread { vm.settings { it.copy(askAfter = false) }; vm.finishSet(SetState.FERTIG); vm.finishSession() }
+        rule.waitForIdle()
+        rule.onNodeWithText("Kurz gefragt").assertDoesNotExist()
+        assertNull(vm.data.openSummary)
+    }
+
+    @Test
+    fun `Jeder Ton kommt vor und keiner zweimal hintereinander`() {
+        Sound.entries.forEach { sound ->
+            val played = List(300) { sound.pick() }
+            assertEquals(if (sound == Sound.PAUSE_ENDE) 4 else 5, played.toSet().size)
+            assertTrue(played.zipWithNext().all { (a, b) -> a != b })
+        }
     }
 }
 

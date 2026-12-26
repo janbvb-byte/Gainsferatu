@@ -5,6 +5,7 @@ import kotlinx.serialization.json.Json
 
 /**
  * Was Handy und Uhr miteinander austauschen. Die Quelle ist in beiden Apps eingebunden.
+ * Nur ergänzen, nichts umbenennen oder entfernen, neue Felder immer mit Standardwert: Eine ältere Uhr-App muss weiterlaufen.
  * Das Handy führt das Training und schickt nach jeder Änderung den ganzen Stand, die Uhr schickt nur Befehle.
  */
 object WatchProtocol {
@@ -53,7 +54,13 @@ data class WatchTraining(
     val set: WatchSet? = null,
     val restStartedAt: Long? = null,
     val restEndsAt: Long? = null,
+    /** Vor der ersten Übung. Bis 0.12.2 kennt die Uhr das nicht und zeigt die laufende Zeit als Pause. */
+    val warmup: WatchWarmup? = null,
 )
+
+/** Solange nicht [running], steht noch die Frage da, ob aufgewärmt wird. */
+@Serializable
+data class WatchWarmup(val running: Boolean, val minutes: Int, val kind: String)
 
 @Serializable
 data class WatchExercise(
@@ -83,7 +90,12 @@ data class WatchSet(
     val text: String,
 )
 
-enum class WatchAction { FERTIG, AENDERN, UEBUNG, PAUSE_AENDERN, PAUSE_BEENDEN, ABSCHLIESSEN, STAND }
+enum class WatchAction {
+    FERTIG, AENDERN, UEBUNG, PAUSE_AENDERN, PAUSE_BEENDEN, ABSCHLIESSEN, STAND,
+
+    /** Antwort auf die Frage nach dem Aufwärmen: [WatchCommand.seconds] über 0 heißt ja. */
+    AUFWAERMEN,
+}
 
 @Serializable
 data class WatchCommand(

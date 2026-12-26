@@ -39,6 +39,10 @@ import androidx.compose.ui.unit.sp
 import de.gainsferatu.app.AppViewModel
 import de.gainsferatu.app.Message
 import de.gainsferatu.app.data.AppData
+import de.gainsferatu.app.data.Effort
+import de.gainsferatu.app.data.Energy
+import de.gainsferatu.app.data.Feedback
+import de.gainsferatu.app.data.RestFeel
 import de.gainsferatu.app.data.PlanDay
 import de.gainsferatu.app.data.SetKind
 import de.gainsferatu.app.data.Session
@@ -47,6 +51,8 @@ import de.gainsferatu.app.data.Plan
 import de.gainsferatu.app.data.Source
 import de.gainsferatu.app.domain.AdviceKind
 import de.gainsferatu.app.domain.Coach
+import de.gainsferatu.app.domain.NextTime
+import de.gainsferatu.app.domain.TrainingStats
 import de.gainsferatu.app.domain.Rules
 import de.gainsferatu.app.domain.WeekAdvice
 import java.time.LocalDate
@@ -63,12 +69,13 @@ private fun details(s: Session): String = listOfNotNull(
 
 /** Kennzahlen einer Einheit, je zwei nebeneinander. */
 @Composable
-private fun SessionFacts(s: Session) = Card(gap = 20.dp) {
+private fun SessionFacts(vm: AppViewModel, s: Session) = Card(gap = 20.dp) {
     val sets = s.exercises.sumOf { e -> e.sets.count { it.kind != SetKind.AUFWAERMEN } }
     val facts = listOfNotNull(
         clock(s.durationSec) to "Dauer",
         if (s.kind == SessionKind.KRAFT) "$sets" to (if (sets == 1) "Satz" else "Sätze") else null,
-        if (s.kind == SessionKind.KRAFT) "${thousands(s.volume)} kg" to "Bewegt" else null,
+        if (s.kind == SessionKind.KRAFT) "${thousands(TrainingStats.moved(vm.data, s))} kg" to "Bewegt" else null,
+        if (s.warmupSec >= 60) clock(s.warmupSec.toLong()) to "Aufgewärmt" + s.warmupKind?.let { ", ${it.label}" }.orEmpty() else null,
         s.distanceKm?.let { "${kgText(it)} km" to "Strecke" },
         s.distanceKm?.takeIf { it > 0 }?.let { clock((s.durationSec / it).toLong()) to "min je km" },
         s.rounds?.let { "$it" to (if (it == 1) "Runde" else "Runden") },
@@ -99,7 +106,7 @@ fun SessionInfoScreen(vm: AppViewModel, id: String) {
     ) {
         T(details(s), color = C.Leise)
         if (s.skipped) return@Page
-        SessionFacts(s)
+        SessionFacts(vm, s)
         s.exercises.forEach { log ->
             val exercise = vm.data.exercise(log.exerciseId)
             Card(onClick = { vm.open(Screen.ExerciseInfo(exercise.id, history = true)) }) {
@@ -120,7 +127,7 @@ fun SummaryScreen(vm: AppViewModel, screen: Screen.Summary) {
                 Title("Geschafft!")
                 T("${s.title}, ${dayText(s.startedAt)}", size = 15.sp, color = C.Leise)
             }
-            SessionFacts(s)
+            SessionFacts(vm, s)
             if (s.kcal == null) T("Für die Kalorien fehlt dein Körpergewicht. Trag es im Bereich Körper ein.", size = 15.sp, color = C.Leise)
             if (screen.records.isNotEmpty()) {
                 Tip {
@@ -130,6 +137,7 @@ fun SummaryScreen(vm: AppViewModel, screen: Screen.Summary) {
             } else {
                 Tip(Coach.summary(vm.data, s))
             }
+            if (vm.data.settings.askAfter && s.exercises.any { it.sets.isNotEmpty() }) Questions(vm, s)
             val day = screen.changedDay
             if (day != null && !answered) {
                 val old = remember(day) { vm.data.plans.flatMap { it.days }.firstOrNull { it.id == day.id } }
@@ -162,7 +170,7 @@ fun SummaryScreen(vm: AppViewModel, screen: Screen.Summary) {
                     done.forEach { log ->
                         val exercise = vm.data.exercise(log.exerciseId)
                         val best = log.sets.filter { !it.failed && it.kind != SetKind.AUFWAERMEN }
-                            .maxWithOrNull(compareBy({ if (it.kind == SetKind.ZUSATZ) 0 else 1 }, { it.band?.ordinal ?: 0 }, { if (exercise.timed) 0.0 else Rules.oneRepMax(it) ?: 0.0 }, { it.kg }, { it.reps }))
+                            .maxWithOrNull(compareBy({ if (it.kind.extra) 0 else 1 }, { it.band?.ordinal ?: 0 }, { if (exercise.timed) 0.0 else Rules.oneRepMax(it) ?: 0.0 }, { it.kg }, { it.reps }))
                         val record = screen.records.any { it.exercise == exercise.name }
                         Row(
                             Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = "Verlauf öffnen") { vm.open(Screen.ExerciseInfo(exercise.id, history = true)) },
@@ -180,8 +188,51 @@ fun SummaryScreen(vm: AppViewModel, screen: Screen.Summary) {
                 }
             }
         }
-        BigButton("Fertig", Modifier.padding(top = 12.dp, bottom = 24.dp)) { vm.tab(Screen.Training) }
+        BigButton("Fertig", Modifier.padding(top = 12.dp, bottom = 24.dp)) { vm.closeSummary() }
     }
+}
+
+/** Fragen nach dem Training. Jede Antwort gilt sofort, keine ist Pflicht. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Questions(vm: AppViewModel, s: Session) = Card(gap = 18.dp) {
+    val f = s.feedback ?: Feedback()
+    fun answer(change: (Feedback) -> Feedback) = vm.answerQuestion(s.id, change)
+    Heading("Kurz gefragt")
+    Question("Wie war das Training?", Effort.entries.map { it.label }, f.effort?.ordinal) { i -> answer { it.copy(effort = Effort.entries[i]) } }
+    Question("Wie viel Energie hattest du?", Energy.entries.map { it.label }, f.energy?.ordinal) { i -> answer { it.copy(energy = Energy.entries[i]) } }
+    Question("Und die Pausen?", RestFeel.entries.map { it.label }, f.rest?.ordinal) { i -> answer { it.copy(rest = RestFeel.entries[i]) } }
+    // Ja ist erst mit einer Übung eine Antwort.
+    var hurt by remember(s.id) { mutableStateOf(!f.pain.isNullOrEmpty()) }
+    Question("Hat etwas wehgetan?", listOf("Nein", "Ja"), if (hurt) 1 else if (f.pain != null) 0 else null) { i ->
+        hurt = i == 1
+        answer { it.copy(pain = if (hurt) null else emptyList()) }
+    }
+    if (hurt) {
+        T("Bei welcher Übung?", size = 15.sp, color = C.Leise)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            s.exercises.filter { it.sets.isNotEmpty() }.map { it.exerciseId }.distinct().forEach { id ->
+                val on = id in f.pain.orEmpty()
+                Chip(vm.data.exercise(id).name, on) { answer { it.copy(pain = (if (on) it.pain.orEmpty() - id else it.pain.orEmpty() + id).ifEmpty { null }) } }
+            }
+        }
+    }
+    val tips = NextTime.tips(vm.data, f)
+    if (tips.isNotEmpty()) {
+        T("Das sage ich dir beim nächsten Mal:", size = 15.sp, color = C.Leise)
+        Tip { TipLines(tips) }
+    }
+}
+
+@Composable
+internal fun TipLines(tips: List<String>) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    tips.forEach { T(it, size = 15.sp, color = C.Nacht) }
+}
+
+@Composable
+private fun Question(text: String, options: List<String>, chosen: Int?, onSelect: (Int) -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    T(text)
+    Segmented(options, chosen ?: -1, background = C.Nacht, onSelect = onSelect)
 }
 
 /** Sagt in kurzen Sätzen, was heute anders war als im Plan. */

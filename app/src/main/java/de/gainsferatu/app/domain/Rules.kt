@@ -245,6 +245,16 @@ object Rules {
             .distinctBy { it.first }
     }
 
+    // ---- Dropset ----
+
+    /** Etwa ein Fünftel leichter. Null, wenn es nicht mehr leichter geht. */
+    fun dropKg(exercise: Exercise, kg: Double, settings: Settings): Double? {
+        val step = settings.roundTo.takeIf { it > 0 } ?: 0.5
+        val lowest = if (exercise.equipment == Equipment.LANGHANTEL) BAR_KG else 0.0
+        val lower = round(kg * 0.8, step).let { if (it >= kg) kg - step else it }.coerceAtLeast(lowest)
+        return lower.takeIf { it > 0 && it < kg }
+    }
+
     // ---- Max-Versuch ----
 
     fun maxSteps(oneRepMax: Double, goal: Int, settings: Settings): List<MaxStep> {

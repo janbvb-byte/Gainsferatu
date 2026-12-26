@@ -141,6 +141,9 @@ object Training {
 
     fun endRest() = send(WatchCommand(WatchAction.PAUSE_BEENDEN), wait = false)
 
+    /** Ja mit der Dauer, nein mit 0. */
+    fun warmup(seconds: Int) = send(WatchCommand(WatchAction.AUFWAERMEN, seconds = seconds))
+
     fun finish() = send(WatchCommand(WatchAction.ABSCHLIESSEN))
 
     /** Beim Öffnen: erst der Stand auf der Uhr, dann fragt sie beim Handy nach. */

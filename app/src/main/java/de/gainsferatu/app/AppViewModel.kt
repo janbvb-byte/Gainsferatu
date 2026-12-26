@@ -22,6 +22,7 @@ import de.gainsferatu.app.data.CoachEvent
 import de.gainsferatu.app.data.CoachLevel
 import de.gainsferatu.app.data.Equipment
 import de.gainsferatu.app.data.Exercise
+import de.gainsferatu.app.data.Feedback
 import de.gainsferatu.app.data.HiitRun
 import de.gainsferatu.app.data.LoggedExercise
 import de.gainsferatu.app.data.LoggedSet
@@ -43,6 +44,8 @@ import de.gainsferatu.app.data.StatCard
 import de.gainsferatu.app.data.StatSpan
 import de.gainsferatu.app.data.Store
 import de.gainsferatu.app.data.Today
+import de.gainsferatu.app.data.Warmup
+import de.gainsferatu.app.data.WarmupKind
 import de.gainsferatu.app.data.newId
 import de.gainsferatu.app.data.possibleWith
 import de.gainsferatu.app.domain.Advice
@@ -140,7 +143,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (store.damaged) {
             message = Message("Gespeicherte Daten waren beschädigt. Eine Kopie bleibt auf dem Gerät, bitte melde es per E-Mail.")
         }
-        if (running.session != null) backStack += Screen.Workout
+        if (running.session != null) {
+            backStack += Screen.Workout
+        } else {
+            data.sessions.firstOrNull { it.id == data.openSummary && now() - it.startedAt < Rules.DAY_MS }?.let { backStack += Screen.Summary(it.id, emptyList(), null) }
+        }
         if (running.hiit != null) backStack += Screen.Cardio
         tellWatch()
     }
@@ -167,6 +174,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (planMenu) {
             planMenu = false
+            return true
+        }
+        if (screen is Screen.Summary) {
+            closeSummary()
             return true
         }
         if (backStack.size > 1) {
@@ -228,7 +239,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     if (a.restSec != before || before == now) return@map a
                     a.copy(
                         restSec = now,
-                        sets = a.sets.map { if (it.state == SetState.OFFEN && it.kind == SetKind.ARBEIT && it.restSec == before) it.copy(restSec = now) else it },
+                        sets = a.sets.map { if (it.state == SetState.OFFEN && (it.kind == SetKind.ARBEIT || it.kind == SetKind.DROP) && it.restSec == before) it.copy(restSec = now) else it },
                     )
                 },
             )
@@ -278,6 +289,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             WatchAction.PAUSE_AENDERN -> changeRest(command.seconds)
             WatchAction.PAUSE_BEENDEN -> if (s.restEndsAt != null) continueAfterRest()
             WatchAction.ABSCHLIESSEN -> if (s.items.all { it.done }) finishSession()
+            WatchAction.AUFWAERMEN -> if (s.warmup != null) {
+                if (command.seconds > 0) startWarmup() else skipWarmup()
+            }
             WatchAction.STAND -> Unit
         }
     }
@@ -285,7 +299,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun editFromWatch(index: Int, command: WatchCommand) = editSet(index, command.set) {
         val kg = command.kg.coerceIn(0.0, 999.0)
         val reps = command.reps.coerceIn(1, 999)
-        if (it.kg == kg && it.reps == reps) it else it.copy(kg = kg, reps = reps, source = if (it.kind == SetKind.ARBEIT) "Angepasst" else it.source)
+        if (it.kg == kg && it.reps == reps) it else it.copy(kg = kg, reps = reps, source = if (it.kind == SetKind.ARBEIT || it.kind == SetKind.DROP) CHANGED else it.source)
     }
 
     private fun session(change: (ActiveSession) -> ActiveSession) {
@@ -498,10 +512,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     items = items,
                     current = items.indexOfFirst { !it.impossible }.coerceAtLeast(0),
                     place = away?.place,
+                    warmup = Warmup(),
                 ),
             ),
         )
-        consider()
         openWorkout()
         watch.open()
     }
@@ -516,6 +530,41 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             update { d -> d.copy(sessions = d.sessions.filter { it.id != skipped.id }) }
             updatePlan(plan.id) { it.copy(nextDay = plan.nextDay) }
         }
+    }
+
+    // ---- Aufwärmen ----
+
+    fun setWarmupMinutes(minutes: Int) = settings { it.copy(warmupMin = minutes.coerceIn(WARMUP_MINUTES)) }
+
+    /** Während die Zeit läuft, verschiebt sich auch ihr Ende. Gemerkt wird die neue Dauer. */
+    fun changeWarmup(minutes: Int) {
+        val before = data.settings.warmupMin
+        setWarmupMinutes(before + minutes)
+        changeRest((data.settings.warmupMin - before) * 60)
+    }
+
+    fun setWarmupKind(kind: WarmupKind) = settings { it.copy(warmupKind = kind) }
+
+    fun startWarmup() {
+        if (running.session?.warmup?.startedAt != null) return
+        settings { it.copy(warmup = true) }
+        session { it.copy(warmup = Warmup(now())) }
+        startRest(data.settings.warmupMin * 60)
+    }
+
+    fun skipWarmup() {
+        if (running.session?.warmup?.startedAt == null) settings { it.copy(warmup = false) }
+        endWarmup()
+        RestAlarm.cancel(getApplication())
+        consider()
+    }
+
+    /** Merkt sich die Zeit. Danach ist die erste Übung zu sehen. */
+    private fun endWarmup() {
+        val s = running.session ?: return
+        val warmup = s.warmup ?: return
+        val seconds = warmup.startedAt?.let { ((minOf(now(), s.restEndsAt ?: now()) - it) / 1000).toInt().coerceAtLeast(0) } ?: 0
+        session { it.copy(warmup = null, warmupSec = seconds, restEndsAt = null, restStartedAt = null) }
     }
 
     // ---- Während der Einheit ----
@@ -534,6 +583,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Vor dem ersten Satz einer Übung kann ein Vorschlag kommen. Was für eine andere Übung galt, ist dann vorbei. */
     private fun consider() {
         val s = running.session ?: return
+        if (s.warmup != null) return
         val item = s.items.getOrNull(s.current) ?: return
         if (s.say != null && s.say.itemId == item.id) return
         // Im Supersatz geht es sofort beim Partner weiter, Lob und Hilfe bleiben dabei stehen.
@@ -625,6 +675,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun finishSet(state: SetState) {
+        // Eine ältere Uhr-App kennt das Aufwärmen nicht und zeigt schon den ersten Satz.
+        if (running.session?.warmup != null) {
+            endWarmup()
+            RestAlarm.cancel(getApplication())
+        }
         val s = running.session ?: return
         val index = s.current
         val item = s.items.getOrNull(index) ?: return
@@ -632,11 +687,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (open < 0) return
         val changed = item.sets[open].before != null
         val done = item.sets[open].let { it.copy(state = state, doneAt = if (changed) it.doneAt else now(), before = null) }
+        val drops = if (state == SetState.FERTIG) dropsAfter(item, open, done.kg) else emptyList()
         item(index) { a ->
             a.copy(
                 sets = a.sets.mapIndexed { i, set ->
                     when {
                         i == open -> done
+                        i in drops.indices && drops[i] != null -> set.copy(kg = drops[i]!!)
                         // Ohne Verlauf übernimmt der nächste Satz, was gerade geschafft wurde.
                         i == open + 1 && set.state == SetState.OFFEN && state == SetState.FERTIG && done.kind == SetKind.ARBEIT &&
                             (set.source == FIRST_TIME || set.source == AS_BEFORE) ->
@@ -667,7 +724,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         speak(Coach.afterSet(data, now, index, open, now()))
         when {
-            nextOpen() == null -> stopRest()
+            nextOpen() == null || now.items[index].dropping -> stopRest()
             partner != null -> {
                 stopRest()
                 select(partner)
@@ -733,6 +790,74 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         item(s.current) { a -> a.copy(sets = a.sets.filter { it.kind != SetKind.AUFWAERMEN || it.state != SetState.OFFEN }) }
     }
 
+    // ---- Dropset ----
+
+    /** Gewichte der folgenden Drops, ausgehend von dem, was gerade wirklich bewegt wurde. Selbst geänderte bleiben. */
+    private fun dropsAfter(item: ActiveItem, open: Int, kg: Double): List<Double?> {
+        var last: Double? = kg
+        var following = true
+        return item.sets.mapIndexed { i, set ->
+            if (i <= open) return@mapIndexed null
+            following = following && set.kind == SetKind.DROP && set.state == SetState.OFFEN && set.source == DROP
+            if (!following) return@mapIndexed null
+            last = last?.let { Rules.dropKg(data.exercise(item.exerciseId), it, data.settings) }
+            last
+        }
+    }
+
+    private fun drops(item: ActiveItem, start: ActiveSet): List<ActiveSet> {
+        val exercise = data.exercise(item.exerciseId)
+        val weights = generateSequence(Rules.dropKg(exercise, start.kg, data.settings)) { Rules.dropKg(exercise, it, data.settings) }.take(DROPS).toList()
+        return weights.mapIndexed { i, kg ->
+            ActiveSet(
+                kg = kg, reps = start.reps, rpe = start.rpe, kind = SetKind.DROP, source = DROP, hint = "Ohne Pause, so viele wie gehen",
+                restSec = if (i == weights.lastIndex) item.restSec else 0,
+            )
+        }
+    }
+
+    /** Macht aus den offenen Sätzen ein einziges Dropset. */
+    fun switchToDropset() = dropset { a ->
+        val at = a.sets.indexOfFirst { it.kind == SetKind.ARBEIT && it.state == SetState.OFFEN }
+        if (at < 0) return@dropset null
+        val rest = a.sets.drop(at + 1).filter { it.kind == SetKind.ARBEIT && it.state == SetState.OFFEN }
+        val drops = drops(a, a.sets[at])
+        if (drops.isEmpty()) null else a.copy(sets = a.sets.take(at) + a.sets[at].copy(restSec = 0) + drops, beforeDrop = rest)
+    }
+
+    /** Hängt an den letzten Satz ein Dropset an. */
+    fun addDropset() = dropset { a ->
+        val at = a.sets.indexOfLast { it.kind == SetKind.ARBEIT && it.state != SetState.AUSGELASSEN }
+        if (at < 0) return@dropset null
+        val drops = drops(a, a.sets[at])
+        if (drops.isEmpty()) null else a.copy(sets = a.sets.mapIndexed { i, it -> if (i == at && it.state == SetState.OFFEN) it.copy(restSec = 0) else it }.let { sets -> sets.take(at + 1) + drops + sets.drop(at + 1) })
+    }
+
+    private fun dropset(change: (ActiveItem) -> ActiveItem?) {
+        saveReopened()
+        val s = running.session ?: return
+        val new = change(s.items.getOrNull(s.current) ?: return)
+        if (new == null) {
+            message = Message("Leichter geht es hier nicht, ein Dropset braucht mehr Gewicht.")
+            return
+        }
+        // Nach dem letzten Satz schließt es ohne Pause an.
+        if (s.items[s.current].done) stopRest()
+        session { it.copy(say = null) }
+        item(s.current) { new }
+    }
+
+    /** Nimmt offene Drops zurück und holt die Sätze davor wieder. */
+    fun removeDropset() {
+        saveReopened()
+        val s = running.session ?: return
+        item(s.current) { a ->
+            val kept = a.sets.filter { it.kind != SetKind.DROP || it.state != SetState.OFFEN }
+                .map { if (it.kind == SetKind.ARBEIT && it.state == SetState.OFFEN && it.restSec == 0) it.copy(restSec = a.restSec) else it }
+            a.copy(sets = kept + a.beforeDrop, beforeDrop = emptyList())
+        }
+    }
+
     fun setNote(text: String) {
         val s = running.session ?: return
         item(s.current) { it.copy(note = text.trim()) }
@@ -747,7 +872,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val sets = old.normalSets ?: old.sets
         val exercise = data.exercise(id)
         val sameUnit = exercise.timed == data.exercise(old.exerciseId).timed
-        val left = sets.count { it.kind == SetKind.ARBEIT && it.state == SetState.OFFEN }.coerceAtLeast(1)
+        val left = sets.count { it.kind == SetKind.ARBEIT && it.state == SetState.OFFEN }.plus(old.beforeDrop.size).coerceAtLeast(1)
         val repMin = if (sameUnit) old.repMin else if (exercise.timed) 30 else 8
         val repMax = if (sameUnit) old.repMax else if (exercise.timed) 60 else 12
         val finished = sets.filter { it.state == SetState.FERTIG || it.state == SetState.FEHLVERSUCH }
@@ -765,7 +890,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             emptyList()
         } else {
             val group = s.supersetOf(index)
-            listOf(old.copy(sets = finished, planItemId = null, replaced = true, superset = group.first != group.last))
+            listOf(old.copy(sets = finished, beforeDrop = emptyList(), planItemId = null, replaced = true, superset = group.first != group.last))
         }
         stopRest()
         session { it.copy(items = it.items.take(index) + kept + new + it.items.drop(index + 1), current = index + kept.size) }
@@ -830,7 +955,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun setRest(endsAt: Long) {
         session { it.copy(restEndsAt = endsAt) }
         if (endsAt > now()) {
-            RestAlarm.schedule(getApplication(), endsAt, nextLabel())
+            RestAlarm.schedule(getApplication(), endsAt, nextLabel(), warmup = running.session?.warmup != null)
         } else {
             RestAlarm.cancel(getApplication())
         }
@@ -846,6 +971,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun restOver() {
         val s = running.session ?: return
         if ((s.restEndsAt ?: return) > now()) return
+        if (s.warmup != null) {
+            endWarmup()
+            return consider()
+        }
         // Hilfe mit einem neuen Gewicht bleibt bis zum nächsten Satz stehen, Lob macht Platz für den Gewichtstipp.
         val keep = s.say != null && (s.say.kind.proposal || (s.say.kg != null && s.items.getOrNull(s.current)?.id == s.say.itemId))
         session { it.copy(restEndsAt = null, restStartedAt = null, say = if (keep) it.say else null) }
@@ -859,6 +988,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Beendet die Pause und springt zur nächsten Übung, wenn die aktuelle fertig ist. */
     fun continueAfterRest() {
+        if (running.session?.warmup != null) return skipWarmup()
         stopRest()
         val s = running.session ?: return
         if (s.say?.kind?.proposal == true) return
@@ -937,6 +1067,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             exercises = exercises,
             recovery = s.recovery,
             kcal = Rules.strengthKcal(data, exercises, seconds),
+            warmupSec = s.warmupSec,
+            warmupKind = data.settings.warmupKind.takeIf { s.warmupSec > 0 },
         )
         val records = records(session)
         val changed = changedDay(s)
@@ -944,6 +1076,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             d.copy(
                 sessions = d.sessions + session,
                 today = null,
+                openSummary = session.id.takeIf { d.settings.askAfter && exercises.any { it.sets.isNotEmpty() } },
                 plans = d.plans.map { p ->
                     val index = p.days.indexOfFirst { it.id == s.dayId }
                     if (p.id != s.planId || index < 0) return@map p
@@ -991,7 +1124,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (a.replaced) return@mapIndexedNotNull null
             val planned = day.items.firstOrNull { it.id == a.planItemId }
             if (a.maxGoal != null) return@mapIndexedNotNull planned
-            val count = a.movedSets + a.sets.count { it.kind == SetKind.ARBEIT && it.state != SetState.AUSGELASSEN }
+            // Ein Dropset von heute kürzt nicht den Plan.
+            val count = a.movedSets + a.beforeDrop.size + a.sets.count { it.kind == SetKind.ARBEIT && it.state != SetState.AUSGELASSEN }
             when {
                 count == 0 -> null
                 planned != null -> planned.copy(exerciseId = a.exerciseId, superset = if (joined(a, s.items.getOrNull(i + 1))) true else planned.superset && a.superset, sets = count, repMin = a.repMin, repMax = a.repMax)
@@ -1007,6 +1141,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun applyDay(day: PlanDay) = update { d ->
         d.copy(plans = d.plans.map { p -> p.copy(days = p.days.map { if (it.id == day.id) day else it }) })
+    }
+
+    // ---- Fragen nach dem Training ----
+
+    fun answerQuestion(sessionId: String, change: (Feedback) -> Feedback) = update { d ->
+        d.copy(sessions = d.sessions.map { s -> if (s.id == sessionId) s.copy(feedback = change(s.feedback ?: Feedback()).takeIf { !it.empty }) else s })
+    }
+
+    fun closeSummary() {
+        if (data.openSummary != null) update { it.copy(openSummary = null) }
+        tab(Screen.Training)
     }
 
     fun deleteSession(id: String) {
@@ -1349,7 +1494,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val oldRunning = running
         RestAlarm.cancel(getApplication())
         update { CycleStats.remember(backup.data, LocalDate.now()) }
-        storeRunning(backup.running.copy(session = backup.running.session?.copy(restEndsAt = null, restStartedAt = null)))
+        storeRunning(backup.running.copy(session = backup.running.session?.copy(restEndsAt = null, restStartedAt = null, warmup = null)))
         tab(Screen.Training)
         message = Message("Alles übernommen", "Rückgängig") {
             update { oldData }
@@ -1372,6 +1517,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         var watchGateway: (Application) -> WatchGateway = { WearGateway(it) }
 
         const val WARMUP_REST = 60
+        val WARMUP_MINUTES = 1..60
+        private const val DROPS = 2
+        const val DROP = "Dropset"
+        const val CHANGED = "Angepasst"
         private val REST_RANGE = 15..600
         private const val EXTRA_REST = 60
         private const val EVENTS = 300

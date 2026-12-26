@@ -29,6 +29,7 @@ object RestAlarm {
     private const val ID_ALARM = 1
     private const val ID_COUNTDOWN = 2
     private const val EXTRA_NEXT = "next"
+    private const val EXTRA_WARMUP = "warmup"
     private val VIBRATION = longArrayOf(0, 400, 250, 400, 250, 600)
 
     /** Wahr, solange die App sichtbar ist. Dann klingelt es ohne Benachrichtigung. */
@@ -55,16 +56,16 @@ object RestAlarm {
         }
     }
 
-    fun schedule(context: Context, endsAt: Long, next: String) {
+    fun schedule(context: Context, endsAt: Long, next: String, warmup: Boolean = false) {
         val manager = context.getSystemService(AlarmManager::class.java)
-        val ring = ringIntent(context, next)
+        val ring = ringIntent(context, next, warmup)
         NotificationManagerCompat.from(context).cancel(ID_ALARM)
         if (Build.VERSION.SDK_INT < 31 || manager.canScheduleExactAlarms()) {
             manager.setAlarmClock(AlarmManager.AlarmClockInfo(endsAt, openApp(context)), ring)
         } else {
             manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, endsAt, ring)
         }
-        showCountdown(context, endsAt, next)
+        showCountdown(context, endsAt, next, warmup)
     }
 
     fun cancel(context: Context) {
@@ -81,13 +82,13 @@ object RestAlarm {
         return granted && NotificationManagerCompat.from(context).areNotificationsEnabled()
     }
 
-    private fun showCountdown(context: Context, endsAt: Long, next: String) {
+    private fun showCountdown(context: Context, endsAt: Long, next: String, warmup: Boolean) {
         if (!canNotify(context)) return
         val left = endsAt - System.currentTimeMillis()
         if (left <= 0) return
         val notification = NotificationCompat.Builder(context, CHANNEL_COUNTDOWN)
             .setSmallIcon(R.drawable.ic_graf_klein)
-            .setContentTitle("Pause")
+            .setContentTitle(if (warmup) "Aufwärmen" else "Pause")
             .setContentText(next)
             .setWhen(endsAt)
             .setUsesChronometer(true)
@@ -101,7 +102,7 @@ object RestAlarm {
         notifySafely(context, ID_COUNTDOWN, notification)
     }
 
-    internal fun ring(context: Context, next: String, finished: () -> Unit) {
+    internal fun ring(context: Context, next: String, warmup: Boolean = false, finished: () -> Unit) {
         NotificationManagerCompat.from(context).cancel(ID_COUNTDOWN)
         FloatingTimer.hide()
         if (appVisible || !canNotify(context)) {
@@ -111,7 +112,7 @@ object RestAlarm {
         }
         val notification = NotificationCompat.Builder(context, CHANNEL_ALARM)
             .setSmallIcon(R.drawable.ic_graf_klein)
-            .setContentTitle("Pause vorbei")
+            .setContentTitle(if (warmup) "Aufgewärmt" else "Pause vorbei")
             .setContentText(next)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setPriority(NotificationCompat.PRIORITY_MAX)
@@ -136,10 +137,10 @@ object RestAlarm {
         }
     }
 
-    private fun ringIntent(context: Context, next: String): PendingIntent = PendingIntent.getBroadcast(
+    private fun ringIntent(context: Context, next: String, warmup: Boolean = false): PendingIntent = PendingIntent.getBroadcast(
         context,
         0,
-        Intent(context, RestAlarmReceiver::class.java).putExtra(EXTRA_NEXT, next),
+        Intent(context, RestAlarmReceiver::class.java).putExtra(EXTRA_NEXT, next).putExtra(EXTRA_WARMUP, warmup),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
@@ -150,12 +151,14 @@ object RestAlarm {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
+    internal fun isWarmup(intent: Intent): Boolean = intent.getBooleanExtra(EXTRA_WARMUP, false)
+
     internal fun nextLabel(intent: Intent): String = intent.getStringExtra(EXTRA_NEXT).orEmpty()
 }
 
 class RestAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val pending = goAsync()
-        RestAlarm.ring(context.applicationContext, RestAlarm.nextLabel(intent)) { pending?.finish() }
+        RestAlarm.ring(context.applicationContext, RestAlarm.nextLabel(intent), RestAlarm.isWarmup(intent)) { pending?.finish() }
     }
 }
