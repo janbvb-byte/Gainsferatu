@@ -13,8 +13,8 @@ android {
         applicationId = "de.gainsferatu.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 16
+        versionName = "0.11.0"
     }
 
     signingConfigs {
@@ -55,6 +55,8 @@ android {
         unitTests.all {
             it.systemProperty("robolectric.graphicsMode", "NATIVE")
             it.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
+            // Robolectric lädt sein Android selbst nach, aus demselben Grund über den Spiegel.
+            it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2")
             it.maxHeapSize = "3g"
             it.maxParallelForks = 2
         }
@@ -76,6 +78,7 @@ dependencies {
     implementation(libs.compose.ui)
     implementation(libs.compose.material3)
     implementation(libs.kotlinx.serialization.json)
+    implementation(libs.health.connect)
 
     testImplementation(platform(libs.compose.bom))
     testImplementation(libs.junit)

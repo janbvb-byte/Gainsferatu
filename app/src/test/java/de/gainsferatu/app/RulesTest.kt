@@ -1,6 +1,10 @@
 package de.gainsferatu.app
 
+import de.gainsferatu.app.data.ActiveItem
+import de.gainsferatu.app.data.ActiveSession
+import de.gainsferatu.app.data.ActiveSet
 import de.gainsferatu.app.data.AppData
+import de.gainsferatu.app.data.AppJson
 import de.gainsferatu.app.data.Backup
 import de.gainsferatu.app.data.BackupCodec
 import de.gainsferatu.app.data.BackupException
@@ -9,21 +13,30 @@ import de.gainsferatu.app.data.LoggedExercise
 import de.gainsferatu.app.data.LoggedSet
 import de.gainsferatu.app.data.Measurement
 import de.gainsferatu.app.data.Plan
+import de.gainsferatu.app.data.PlanItem
+import de.gainsferatu.app.data.RepMax
+import de.gainsferatu.app.data.Running
 import de.gainsferatu.app.data.Session
 import de.gainsferatu.app.data.SetKind
+import de.gainsferatu.app.data.SetState
 import de.gainsferatu.app.data.Settings
 import de.gainsferatu.app.data.StarterPlans
 import de.gainsferatu.app.domain.Past
 import de.gainsferatu.app.domain.Rules
+import java.time.LocalDate
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.time.LocalDate
+
 
 class RulesTest {
+    private val json = Json { ignoreUnknownKeys = true }
+
     private val settings = Settings()
     private val bench = Catalog.byId.getValue("bankdruecken")
     private val squat = Catalog.byId.getValue("kniebeuge")
@@ -48,8 +61,13 @@ class RulesTest {
     fun `Epley wie im Beispiel der Anforderungen`() {
         assertEquals(107.9, Rules.oneRepMax(LoggedSet(92.5, 5, 9))!!, 0.05)
         assertEquals(104.5, Rules.oneRepMax(LoggedSet(82.5, 8, 8))!!, 0.05)
-        assertNull(Rules.oneRepMax(LoggedSet(60.0, 11, 8)))
+        assertEquals(73.3, Rules.oneRepMax(LoggedSet(50.0, 14, 10))!!, 0.05)
+        assertNull(Rules.oneRepMax(LoggedSet(60.0, 31, 8)))
         assertEquals(100.0, Rules.oneRepMax(LoggedSet(100.0, 1, 10))!!, 0.0)
+        assertEquals(7, Rules.strongerFrom(85.0, 6, 8, 104.5))
+        assertNull(Rules.strongerFrom(85.0, 6, 6, 104.5))
+        assertNull(Rules.strongerFrom(85.0, 7, 8, 104.5))
+        assertNull(Rules.strongerFrom(20.0, 12, 15, 30.0))
     }
 
     @Test
@@ -156,7 +174,7 @@ class RulesTest {
         listOf("", "hallo", "{}", "[1]", BackupCodec.encode(Backup(data = AppData())).dropLast(5)).forEach { text ->
             assertThrows(BackupException::class.java) { BackupCodec.decode(text) }
         }
-        val newer = BackupCodec.encode(Backup(version = 2, data = AppData()))
+        val newer = BackupCodec.encode(Backup(version = Backup.VERSION + 1, data = AppData()))
         assertTrue(assertThrows(BackupException::class.java) { BackupCodec.decode(newer) }.message!!.contains("neueren"))
     }
 
@@ -173,5 +191,77 @@ class RulesTest {
             assertTrue(it.repMin <= it.repMax)
         }
         Settings().hiitExercises.forEach { assertNotNull(it, Catalog.byId[it]) }
+    }
+
+    @Test
+    fun `Aufwaermen rundet auf ladbares Gewicht und laesst sinnlose Stufen weg`() {
+        val bench = Catalog.byId.getValue("bankdruecken")
+        assertEquals(listOf(50.0 to 5, 70.0 to 3, 85.0 to 2), Rules.warmup(bench, 100.0, Settings()))
+        // Leichter als die leere Stange geht nicht.
+        assertEquals(listOf(20.0 to 5, 22.5 to 2), Rules.warmup(bench, 27.5, Settings()))
+        assertEquals(emptyList<Pair<Double, Int>>(), Rules.warmup(bench, 20.0, Settings()))
+    }
+
+    @Test
+    fun `Laufende Einheit aus Version 0_2_0 bleibt lesbar`() {
+        val old = """{"session":{"planId":"p","dayId":"d","title":"Push A","startedAt":1,"deload":false,"items":[{"exerciseId":"bankdruecken","repMin":6,"repMax":8,"restSec":150,"sets":[{"kg":82.5,"reps":8,"restSec":150}]}],"restEndsAt":5}}"""
+        val item = json.decodeFromString<Running>(old).session!!.items.single()
+        assertEquals("", item.note)
+        assertEquals(0, item.movedSets)
+    }
+
+    @Test
+    fun `5RM und 10RM kehren die Schaetzung um`() {
+        assertEquals(80.0, RepMax.FUENF.of(Rules.oneRepMax(80.0, 5)!!), 0.001)
+        assertEquals(50.0, RepMax.ZEHN.of(Rules.oneRepMax(50.0, 10)!!), 0.001)
+        assertEquals(100.0, RepMax.EINS.of(100.0), 0.0)
+    }
+
+    @Test
+    fun `Viele Wiederholungen bestimmen keinen Max-Versuch`() {
+        fun past(vararg sets: LoggedSet) = LoggedExercise("bankdruecken", 6, 8, sets.toList()).let { Past(Session(title = "A", startedAt = 1, exercises = listOf(it)), it) }
+        assertEquals(Rules.oneRepMax(80.0, 5), Rules.maxForAttempt(listOf(past(LoggedSet(80.0, 5, 8), LoggedSet(65.0, 20, 8))), 1))
+        assertEquals(Rules.oneRepMax(65.0, 20), Rules.maxForAttempt(listOf(past(LoggedSet(65.0, 20, 8))), 1))
+    }
+
+    @Test
+    fun `Steigerung zaehlt nur beim ersten staerkeren Satz`() {
+        val log = LoggedExercise("bankdruecken", 6, 8, List(2) { LoggedSet(80.0, 8, 8) })
+        val past = listOf(Past(Session(title = "A", startedAt = 1, exercises = listOf(log)), log))
+        fun item(vararg sets: Pair<Double, Int>) = ActiveItem(exerciseId = "bankdruecken", repMin = 6, repMax = 8, restSec = 90, sets = sets.map { (kg, reps) -> ActiveSet(kg, reps, state = SetState.FERTIG, restSec = 90) })
+        val sets = item(80.0 to 8, 80.0 to 9, 85.0 to 9)
+        assertEquals(listOf(false, true, false), (0..2).map { Rules.beatsLast(sets, it, past, false) })
+        assertFalse(Rules.beatsLast(sets, 1, emptyList(), false))
+    }
+
+    @Test
+    fun `Pause kommt aus den Einstellungen, eigene Werte bleiben`() {
+        val settings = Settings(restMain = 180, restIsolation = 60)
+        fun rest(item: PlanItem) = Rules.rest(item, Catalog.byId.getValue(item.exerciseId), settings)
+        assertEquals(180, rest(PlanItem(exerciseId = "bankdruecken")))
+        assertEquals(60, rest(PlanItem(exerciseId = "seitheben_kh")))
+        assertEquals(200, rest(PlanItem(exerciseId = "bankdruecken", restSec = 200)))
+        assertEquals(90, rest(PlanItem(exerciseId = "bankdruecken", restSec = 90, ownRest = true)))
+        // Pläne aus älteren Versionen kennen das Feld nicht.
+        fun old(sec: Int) = AppJson.decodeFromString<PlanItem>("""{"exerciseId":"bankdruecken","restSec":$sec}""")
+        assertEquals(listOf(180, 135), listOf(rest(old(150)), rest(old(135))))
+    }
+
+    @Test
+    fun `Runde im Supersatz endet erst, wenn beide dran waren`() {
+        fun item(done: Int, moved: Int = 0) = ActiveItem(
+            exerciseId = "a", repMin = 8, repMax = 8, restSec = 90, superset = true, movedSets = moved,
+            sets = List(3) { ActiveSet(10.0, 8, state = if (it < done) SetState.FERTIG else SetState.OFFEN, restSec = 90) },
+        )
+        fun partner(a: ActiveItem, b: ActiveItem, current: Int) =
+            ActiveSession(planId = null, dayId = null, title = "", startedAt = 0, deload = false, items = listOf(a, b.copy(superset = false)), current = current).partnerThisRound()
+        assertEquals(1, partner(item(1), item(0), 0))
+        assertNull(partner(item(1), item(1), 1))
+        // Mit der zweiten Übung angefangen.
+        assertEquals(0, partner(item(0), item(1), 1))
+        // Die erste Übung wurde nach zwei Sätzen ersetzt.
+        assertNull(partner(item(0, moved = 2), item(2), 1))
+        // Einer ist fertig, der andere macht mit Pause weiter.
+        assertNull(partner(item(3), item(3).copy(sets = item(3).sets + ActiveSet(10.0, 8, restSec = 90)), 1))
     }
 }

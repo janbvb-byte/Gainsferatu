@@ -1,0 +1,10 @@
+Übungsbilder in app/src/main/assets/uebungen/
+Lizenz: Creative Commons Namensnennung, Weitergabe unter gleichen Bedingungen 4.0
+https://creativecommons.org/licenses/by-sa/4.0/
+
+Quellen:
+- Everkinetic, https://github.com/everkinetic/data
+- Workout Guide von Bryl Lim, https://github.com/bryllim/workout-guide (baut auf Everkinetic auf)
+
+Änderungen: Strichstärke, Farbe und Zuschnitt angepasst, Dateien verkleinert.
+Thruster und Umsetzen sind aus Bildern anderer Übungen zusammengesetzt.

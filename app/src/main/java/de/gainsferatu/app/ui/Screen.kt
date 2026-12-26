@@ -1,16 +1,35 @@
 package de.gainsferatu.app.ui
 
 import de.gainsferatu.app.Record
+import de.gainsferatu.app.data.Metric
+import de.gainsferatu.app.data.Muscle
 import de.gainsferatu.app.data.PlanDay
 
-enum class LibraryMode { STOEBERN, EINHEIT, TRAININGSTAG, HIIT }
+enum class LibraryMode { STOEBERN, EINHEIT, TRAININGSTAG, HIIT, ZUORDNEN, ERSETZEN }
+
+enum class PlaceUse { HEUTE, PLAN, BEARBEITEN }
 
 /** Alle Bildschirme. Der Titel steht auch in der Problem-E-Mail. */
 sealed class Screen(val title: String) {
     data object Training : Screen("Training")
     data object Statistics : Screen("Statistik")
+    data class StatExercise(val id: String, val metric: Metric? = null) : Screen("Übung im Detail")
+    data object StatMuscles : Screen("Muskeln")
+    data class StatMuscle(val muscle: Muscle) : Screen("Muskel")
+    data object Cycles : Screen("Zyklen")
+    data object Bests : Screen("Bestwerte")
+    data object NextWeek : Screen("Nächste Woche")
+    data object CardNew : Screen("Neue Karte")
+    data object CardOrder : Screen("Karten ordnen")
     data object Body : Screen("Körper")
-    data object Plans : Screen("Pläne")
+    data object Energy : Screen("Verbrauch")
+    data object Steps : Screen("Schritte")
+    data object Sport : Screen("Sport")
+    data object BodyData : Screen("Körperdaten")
+    data class Measure(val id: String? = null) : Screen("Messung")
+    data class Day(val id: String) : Screen("Trainingstag")
+    data class PlanImport(val text: String = "") : Screen("Plan importieren")
+    data object HistoryImport : Screen("Trainings übernehmen")
     data object PlanEdit : Screen("Plan bearbeiten")
     data class DayEdit(val dayId: String) : Screen("Trainingstag bearbeiten")
     data class Library(val mode: LibraryMode, val dayId: String? = null) : Screen("Übungen")
@@ -22,4 +41,7 @@ sealed class Screen(val title: String) {
     data class SessionInfo(val sessionId: String) : Screen("Einheit")
     data object Cardio : Screen("Ausdauer")
     data object Options : Screen("Einstellungen")
+    data object Coach : Screen("Gainsferatu")
+    data class PlaceEdit(val use: PlaceUse, val dayId: String? = null, val placeId: String? = null) : Screen("Ort")
+    data object ImageSources : Screen("Bildquellen")
 }

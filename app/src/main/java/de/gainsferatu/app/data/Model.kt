@@ -39,6 +39,7 @@ enum class Equipment(val label: String) {
     GERAET("Gerät"),
     KABEL("Kabel"),
     KOERPERGEWICHT("Körpergewicht"),
+    BAND("Widerstandsband"),
 }
 
 @Serializable
@@ -62,6 +63,9 @@ data class Exercise(
 ) {
     val lowerBody: Boolean get() = primary.firstOrNull()?.group == MuscleGroup.BEINE
     val bodyweight: Boolean get() = equipment == Equipment.KOERPERGEWICHT
+
+    /** Bänder haben meist keine Kiloangabe, dann zählen nur die Wiederholungen. */
+    val weightOptional: Boolean get() = bodyweight || equipment == Equipment.BAND
     val repUnit: String get() = if (timed) "Sek." else "Wdh."
 }
 
@@ -72,14 +76,28 @@ data class PlanItem(
     val sets: Int = 3,
     val repMin: Int = 8,
     val repMax: Int = 12,
+    /** Gilt nur mit [ownRest], sonst zählen die Einstellungen für Grund- und Isolationsübungen. */
     val restSec: Int = 120,
-)
+    /** Für diese Übung selbst gewählt. Bis 0.9.0 gab es das Feld nicht, dann verrät es der Wert: Diese vier hat die App vergeben. */
+    val ownRest: Boolean = restSec !in setOf(60, 75, 90, 120, 150, 180),
+    /** Die Empfehlung für diese Woche ist übernommen: Beim nächsten Mal ist gleich der Vorschlag vorausgefüllt. */
+    val useTip: Boolean = false,
+    /** Supersatz: Die Sätze wechseln sich mit der nächsten Übung ab, Pause ist erst nach der letzten. */
+    val superset: Boolean = false,
+) {
+    val reps: String get() = repRange(repMin, repMax)
+}
+
+/** "8–10" oder bei fester Vorgabe nur "8". */
+fun repRange(min: Int, max: Int): String = if (min == max) "$min" else "$min–$max"
 
 @Serializable
 data class PlanDay(
     val id: String = newId(),
     val name: String,
     val items: List<PlanItem> = emptyList(),
+    /** Nur gesetzt, wenn dieser Tag woanders stattfindet als der übrige Plan. */
+    val placeId: String? = null,
 )
 
 @Serializable
@@ -88,6 +106,8 @@ data class Plan(
     val name: String,
     val loadWeeks: Int = 4,
     val days: List<PlanDay> = emptyList(),
+    /** Wo der Plan normalerweise stattfindet. */
+    val placeId: String = Place.STUDIO,
     val nextDay: Int = 0,
     /** Montag der ersten Zykluswoche als Epoch-Tag. Leer, bis mit dem Plan trainiert wird. */
     val cycleStart: Long? = null,
@@ -95,7 +115,25 @@ data class Plan(
     val deloadSnoozedUntil: Long = 0,
 )
 
-enum class SetKind { ARBEIT, AUFWAERMEN, VERSUCH }
+/** Woher ein Wert stammt. */
+enum class Source(val label: String) {
+    MANUELL("Manuell"),
+    UHR("Uhr"),
+    WAAGE("Waage"),
+    HEALTH("Health Connect"),
+}
+
+enum class SetKind {
+    ARBEIT,
+    AUFWAERMEN,
+    VERSUCH,
+
+    /** Vorschlag von Gainsferatu nach dem letzten Satz. Zählt zum Wochenvolumen, aber nicht für Bestwerte und Steigerung. */
+    ZUSATZ,
+}
+
+/** Bandstärke statt Kilogramm. */
+enum class Band(val label: String) { LEICHT("leicht"), MITTEL("mittel"), SCHWER("schwer") }
 
 enum class SetState { OFFEN, FERTIG, AUSGELASSEN, FEHLVERSUCH }
 
@@ -106,6 +144,7 @@ data class LoggedSet(
     val rpe: Int,
     val kind: SetKind = SetKind.ARBEIT,
     val failed: Boolean = false,
+    val band: Band? = null,
 )
 
 @Serializable
@@ -115,11 +154,20 @@ data class LoggedExercise(
     val repMax: Int,
     val sets: List<LoggedSet>,
     val maxAttempt: Boolean = false,
+    /** Eigene Notiz aus dieser Einheit. Sie erscheint beim nächsten Mal wieder. */
+    val note: String = "",
 ) {
     val workSets: List<LoggedSet> get() = sets.filter { it.kind == SetKind.ARBEIT && !it.failed }
 }
 
-enum class SessionKind { KRAFT, HIIT, LAUF }
+enum class SessionKind {
+    KRAFT,
+    HIIT,
+    LAUF,
+
+    /** Training, das nur die Uhr aufgezeichnet hat. Es hat keine Sätze und zählt deshalb nicht für Steigerung und Deload. */
+    UHR,
+}
 
 @Serializable
 data class Session(
@@ -138,9 +186,14 @@ data class Session(
     val kcal: Int? = null,
     val distanceKm: Double? = null,
     val rounds: Int? = null,
+    /** Bei UHR sind die Kalorien gemessen statt geschätzt. */
+    val source: Source = Source.MANUELL,
+    val avgPulse: Int? = null,
+    val maxPulse: Int? = null,
 ) {
+    /** Bewegtes Gewicht ohne Aufwärmsätze und Fehlversuche. */
     val volume: Double
-        get() = exercises.sumOf { e -> e.sets.filter { !it.failed }.sumOf { it.kg * it.reps } }
+        get() = exercises.sumOf { e -> e.sets.filter { it.kind != SetKind.AUFWAERMEN && !it.failed }.sumOf { it.kg * it.reps } }
 }
 
 @Serializable
@@ -150,7 +203,38 @@ data class Measurement(
     val kg: Double? = null,
     val muscleKg: Double? = null,
     val fatPct: Double? = null,
+    val source: Source = Source.MANUELL,
+    /** Umfänge in Zentimetern. */
+    val belly: Double? = null,
+    val chest: Double? = null,
+    val arm: Double? = null,
+    val thigh: Double? = null,
 )
+
+/** Tageswerte aus Health Connect. */
+@Serializable
+data class DayStat(
+    val day: Long,
+    val steps: Int? = null,
+    val kcal: Int? = null,
+    /** Grundumsatz für den ganzen Tag. */
+    val basal: Int? = null,
+    /** Schlaf der Nacht, die an diesem Tag endet. */
+    val sleepMin: Int? = null,
+    val sleepPulse: Int? = null,
+    val vo2max: Double? = null,
+)
+
+/** Womit die App Kraft vergleicht: das geschätzte Gewicht für so viele Wiederholungen. */
+enum class RepMax(val label: String, private val reps: Int) {
+    EINS("1RM", 1),
+    FUENF("5RM", 5),
+    ZEHN("10RM", 10),
+    ;
+
+    /** Umkehrung der Schätzung in Rules.oneRepMax. */
+    fun of(oneRepMax: Double): Double = if (reps == 1) oneRepMax else oneRepMax / (1 + reps / 30.0)
+}
 
 @Serializable
 data class Settings(
@@ -160,9 +244,18 @@ data class Settings(
     val deloadSetsPct: Int = 40,
     val deloadKgPct: Int = 10,
     val roundTo: Double = 2.5,
+    val restMain: Int = 150,
+    val restIsolation: Int = 90,
+    val repMax: RepMax = RepMax.EINS,
     val mailButton: Boolean = true,
     /** Senkrechte Position des E-Mail-Knopfs, 0 oben bis 1 unten. */
     val mailButtonPos: Float = 0.24f,
+    val coach: CoachLevel = CoachLevel.NORMAL,
+    /** Hinweis auf fehlende Rechte in Health Connect weggetippt. */
+    val accessHintOff: Boolean = false,
+    val statSpan: StatSpan = StatSpan.MONATE,
+    /** Karten der Statistik in ihrer Reihenfolge. Null, solange nichts geändert ist: Dann gelten die Startkarten. */
+    val statCards: List<StatCard>? = null,
     val hiitRounds: Int = 8,
     val hiitWork: Int = 40,
     val hiitRest: Int = 20,
@@ -178,6 +271,13 @@ data class AppData(
     val sessions: List<Session> = emptyList(),
     val measurements: List<Measurement> = emptyList(),
     val settings: Settings = Settings(),
+    val days: List<DayStat> = emptyList(),
+    /** Gelöschte Einträge aus Health Connect. Sie kommen beim nächsten Abgleich nicht wieder. */
+    val ignoredImports: Set<String> = emptySet(),
+    val places: List<Place> = Place.defaults,
+    val today: Today? = null,
+    val coach: CoachMemory = CoachMemory(),
+    val cycles: List<Cycle> = emptyList(),
 ) {
     val standardPlan: Plan? get() = plans.firstOrNull { it.id == standardPlanId } ?: plans.firstOrNull()
     val bodyKg: Double? get() = measurements.filter { it.kg != null }.maxByOrNull { it.at }?.kg
@@ -186,6 +286,10 @@ data class AppData(
         customExercises.firstOrNull { it.id == id }
             ?: Catalog.byId[id]
             ?: Exercise(id, "Unbekannte Übung", Equipment.GERAET, listOf(Muscle.BRUST))
+
+    /** Der Ort, an dem ein Trainingstag laut Plan stattfindet. */
+    fun planPlace(plan: Plan, day: PlanDay? = null): Place =
+        places.firstOrNull { it.id == day?.placeId } ?: places.firstOrNull { it.id == plan.placeId } ?: Place.defaults.first()
 
     fun allExercises(): List<Exercise> = (customExercises + Catalog.all).sortedBy { it.name.lowercase() }
 }
@@ -204,6 +308,11 @@ data class ActiveSet(
     val tipReason: String = "",
     val restSec: Int,
     val doneAt: Long? = null,
+    val band: Band? = null,
+    /** Worauf es bei einem Zusatzsatz ankommt. */
+    val hint: String = "",
+    /** Wie der Satz ausging, bevor er zum Ändern geöffnet wurde. Null, wenn er gerade nicht geändert wird. */
+    val before: SetState? = null,
 )
 
 @Serializable
@@ -218,11 +327,35 @@ data class ActiveItem(
     val maxGoal: Int? = null,
     /** Normale Sätze, falls der Max-Versuch vor dem ersten Satz zurückgenommen wird. */
     val normalSets: List<ActiveSet>? = null,
+    val superset: Boolean = false,
+    val note: String = "",
+    /** Die Übung wurde mittendrin ersetzt, hier liegen nur noch ihre fertigen Sätze. */
+    val replaced: Boolean = false,
+    /** Arbeitssätze, die vor dem Ersetzen schon mit der alten Übung geschafft waren. */
+    val movedSets: Int = 0,
+    /** Übung aus dem Plan, die am heutigen Ort nicht geht. */
+    val insteadOf: String? = null,
+    /** Geht am heutigen Ort nicht, und es gibt keinen passenden Ersatz. */
+    val impossible: Boolean = false,
 ) {
     val openIndex: Int get() = sets.indexOfFirst { it.state == SetState.OFFEN }
     val done: Boolean get() = openIndex < 0
     val skipped: Boolean get() = sets.isNotEmpty() && sets.all { it.state == SetState.AUSGELASSEN }
-    val untouched: Boolean get() = sets.all { it.state == SetState.OFFEN }
+    val untouched: Boolean get() = sets.all { it.state == SetState.OFFEN && it.before == null }
+
+    /** Runden im Supersatz. Was vor dem Ersetzen mit der alten Übung geschafft war, zählt mit. */
+    val rounds: Int get() = movedSets + sets.count { it.kind == SetKind.ARBEIT && (it.state != SetState.OFFEN || it.before != null) }
+    val workCount: Int get() = sets.count { it.kind == SetKind.ARBEIT }
+
+    /** Wievielter Satz seiner Art, ab 1. Aufwärmsätze zählen getrennt. */
+    fun setNumber(index: Int): Int = sets.take(index + 1).count { it.kind == sets[index].kind }
+
+    fun setLabel(index: Int): String = when (sets[index].kind) {
+        SetKind.ARBEIT -> "Satz ${setNumber(index)}"
+        SetKind.AUFWAERMEN -> "Aufw. ${setNumber(index)}"
+        SetKind.VERSUCH -> "Versuch ${setNumber(index)}"
+        SetKind.ZUSATZ -> "Zusatzsatz"
+    }
 }
 
 @Serializable
@@ -238,9 +371,39 @@ data class ActiveSession(
     val current: Int = 0,
     val pausedAt: Long? = null,
     val pausedTotal: Long = 0,
+    /** Ende der laufenden Pause. Ist die Zeit schon vorbei, gilt sie als beendet. */
     val restEndsAt: Long? = null,
+    val restStartedAt: Long? = null,
+    /** Nur gesetzt, wenn diese Einheit nicht am Ort des Plans stattfindet. */
+    val place: Place? = null,
+    val say: Say? = null,
+    /** Vorschläge, die Gainsferatu in dieser Einheit schon gemacht hat. */
+    val proposals: Int = 0,
 ) {
     fun elapsedMs(now: Long): Long = ((pausedAt ?: now) - startedAt - pausedTotal).coerceAtLeast(0)
+
+    /** Alle Übungen des Supersatzes, zu dem die Übung gehört. Ohne Supersatz nur sie selbst. */
+    fun supersetOf(index: Int): IntRange {
+        var first = index
+        while (first > 0 && linked(first - 1)) first--
+        var last = index
+        while (last < items.lastIndex && linked(last)) last++
+        return first..last
+    }
+
+    /** Ein Max-Versuch braucht volle Pausen und löst den Supersatz deshalb auf. */
+    private fun linked(index: Int) = items[index].superset && items[index].maxGoal == null && items[index + 1].maxGoal == null
+
+    /** Die Übung im Supersatz, die als Nächstes dran ist: die mit den wenigsten erledigten Sätzen. */
+    fun nextInSuperset(): Int? {
+        if (current !in items.indices) return null
+        val group = supersetOf(current)
+        if (group.first == group.last) return null
+        return group.filter { !items[it].done }.minByOrNull { items[it].rounds }
+    }
+
+    /** Partner, der in dieser Runde noch fehlt. Dorthin geht es ohne Pause, egal mit welcher Übung die Runde begann. */
+    fun partnerThisRound(): Int? = nextInSuperset()?.takeIf { items[it].rounds < items[current].rounds }
 }
 
 @Serializable
@@ -272,6 +435,6 @@ data class Backup(
 ) {
     companion object {
         const val APP = "gainsferatu"
-        const val VERSION = 1
+        const val VERSION = 7
     }
 }

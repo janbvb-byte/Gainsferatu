@@ -8,44 +8,77 @@ import android.graphics.Canvas
 import android.os.Looper
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.swipe
+import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModelProvider
 import de.gainsferatu.app.data.AppData
+import de.gainsferatu.app.data.StatSpan
+import de.gainsferatu.app.data.Metric
+import de.gainsferatu.app.data.CycleDay
+import de.gainsferatu.app.data.Cycle
+import de.gainsferatu.app.data.CardKind
 import de.gainsferatu.app.data.Backup
 import de.gainsferatu.app.data.BackupCodec
+import de.gainsferatu.app.data.CoachLevel
+import de.gainsferatu.app.data.DayStat
+import de.gainsferatu.app.data.Equipment
+import de.gainsferatu.app.data.Exercise
+import de.gainsferatu.app.data.Gear
 import de.gainsferatu.app.data.LoggedExercise
 import de.gainsferatu.app.data.LoggedSet
 import de.gainsferatu.app.data.Measurement
+import de.gainsferatu.app.data.Muscle
+import de.gainsferatu.app.data.Place
+import de.gainsferatu.app.data.Plan
+import de.gainsferatu.app.data.PlanDay
+import de.gainsferatu.app.data.PlanItem
+import de.gainsferatu.app.data.SayKind
 import de.gainsferatu.app.data.Session
+import de.gainsferatu.app.data.SetKind
 import de.gainsferatu.app.data.SetState
+import de.gainsferatu.app.data.Source
 import de.gainsferatu.app.data.StarterPlans
 import de.gainsferatu.app.data.Store
+import de.gainsferatu.app.data.Today
+import de.gainsferatu.app.domain.BodyValue
+import de.gainsferatu.app.domain.HealthFeed
+import de.gainsferatu.app.domain.HealthSnapshot
+import de.gainsferatu.app.domain.StepSource
 import de.gainsferatu.app.domain.Rules
+import de.gainsferatu.app.domain.WatchWorkout
+import de.gainsferatu.app.health.HealthGateway
+import de.gainsferatu.app.health.HealthState
+import de.gainsferatu.app.ui.ExerciseImages
 import de.gainsferatu.app.ui.LibraryMode
 import de.gainsferatu.app.ui.Screen
+import java.io.File
+import java.lang.reflect.Modifier
+import java.time.LocalDate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
-import org.junit.rules.ExternalResource
 import org.junit.Test
+import org.junit.rules.ExternalResource
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import java.io.File
-import java.lang.reflect.Modifier
-import java.time.LocalDate
 
 /** Bedient die App wie auf dem Handy und legt Screenshots unter build/screenshots ab. */
 @RunWith(RobolectricTestRunner::class)
@@ -55,6 +88,13 @@ class AppFlowTest {
     @get:Rule(order = 0)
     val freshInstall = object : ExternalResource() {
         override fun before() {
+            // Kein Test spricht mit dem echten Health Connect oder dem Internet.
+            AppViewModel.healthGateway = { FakeHealth }
+            FloatingTimer.explained(RuntimeEnvironment.getApplication())
+            FakeHealth.state = HealthState.KEIN_ZUGRIFF
+            FakeHealth.mayReadBody = true
+            FakeHealth.feed = HealthFeed()
+            AppViewModel.download = { AlphaPage.html() }
             // Die Fabrik für ViewModels hält sonst die Application des vorigen Tests fest.
             ViewModelProvider.AndroidViewModelFactory::class.java.declaredFields
                 .filter { Modifier.isStatic(it.modifiers) && it.type == ViewModelProvider.AndroidViewModelFactory::class.java }
@@ -85,7 +125,34 @@ class AppFlowTest {
 
     private fun tap(text: String) = rule.onAllNodesWithText(text).onFirst().performClick()
 
+    /** Karte, deren Text mit [text] beginnt. */
+    private fun tapCard(text: String) = rule.onNodeWithText(text, substring = true).performScrollTo().performClick()
+
     private fun tapIcon(label: String) = rule.onNodeWithContentDescription(label).performClick()
+
+    /** Drei-Punkte-Menü der Übung öffnen und eine Zeile antippen. */
+    private fun menu(text: String) {
+        tapIcon("Mehr zu dieser Übung")
+        rule.onNodeWithText(text).performScrollTo().performClick()
+        rule.waitForIdle()
+    }
+
+    /** Pause über die Restzeit beenden. */
+    private fun endRest() {
+        rule.onNodeWithContentDescription("Restzeit", substring = true).performClick()
+        tap("Pause beenden")
+        rule.waitForIdle()
+    }
+
+    private fun askToEnd() {
+        tapIcon("Menü")
+        tap("Training beenden")
+    }
+
+    /** Von der Startseite zu einem Training. */
+    private fun openDay(name: String = "Push A") = rule.onAllNodesWithText(name).onFirst().performScrollTo().performClick()
+
+    private fun startFirst() = rule.runOnUiThread { vm.start(vm.data.standardPlan!!, vm.data.standardPlan!!.days[0], false, null) }
 
     /** Acht Wochen Verlauf für den Standardplan. */
     private fun history(): AppData {
@@ -109,7 +176,7 @@ class AppFlowTest {
             plans = listOf(plan.copy(cycleStart = start)) + StarterPlans.create().drop(1),
             standardPlanId = plan.id,
             sessions = sessions,
-            measurements = (7 downTo 0).map { Measurement(at = now - it * 7 * Rules.DAY_MS, kg = 82.4 + it * 0.25, muscleKg = 38.9 - it * 0.05, fatPct = 17.8 + it * 0.15) },
+            measurements = (7 downTo 0).map { Measurement(at = now - it * 7 * Rules.DAY_MS, kg = 82.4 + it * 0.25, muscleKg = 38.9 - it * 0.05, fatPct = 17.8 + it * 0.15, belly = if (it % 4 == 0) 86.0 + it / 4 else null) },
         )
     }
 
@@ -122,7 +189,9 @@ class AppFlowTest {
     fun `Eine ganze Einheit mit Pause, Vorschlag und Abschluss`() {
         load()
         shot("01-training")
-        rule.onAllNodesWithText("Deload")[1].performClick()
+        openDay()
+        shot("01b-tag")
+        tap("Deload")
         shot("02-training-deload")
         tap("Normal")
         tap("Training starten")
@@ -138,13 +207,16 @@ class AppFlowTest {
 
         tap("Satz 1 fertig")
         shot("05-pause")
+        rule.onNodeWithText("Satz 2 fertig").assertIsDisplayed()
         val alarms = shadowOf(app.getSystemService(AlarmManager::class.java))
         assertEquals(vm.running.session!!.restEndsAt, alarms.peekNextScheduledAlarm()!!.triggerAtMs)
         val before = vm.running.session!!.restEndsAt!!
+        rule.onNodeWithContentDescription("Restzeit", substring = true).performClick()
+        shot("05b-pause-knoepfe")
         tap("+15")
         assertEquals(before + 15_000, vm.running.session!!.restEndsAt!!)
         assertEquals(before + 15_000, alarms.peekNextScheduledAlarm()!!.triggerAtMs)
-        tap("Weiter")
+        tap("Pause beenden")
         assertNull(vm.running.session!!.restEndsAt)
         assertNull(alarms.peekNextScheduledAlarm())
 
@@ -152,13 +224,15 @@ class AppFlowTest {
         vm.flush()
         assertEquals(vm.running, Store(app.filesDir).loadRunning())
 
-        tap("Satz auslassen")
-        tap("Satz dazu")
+        menu("Satz auslassen")
+        menu("Satz hinzufügen")
         assertEquals(5, vm.running.session!!.items[0].sets.size)
-        tap("Übung auslassen")
+        menu("Übung auslassen")
         assertEquals(1, vm.running.session!!.current)
 
-        tap("Beenden")
+        tapIcon("Menü")
+        shot("06a-menue")
+        tap("Training beenden")
         shot("06-beenden")
         tap("Speichern und beenden")
         shot("07-abschluss")
@@ -166,7 +240,8 @@ class AppFlowTest {
         val saved = vm.data.sessions.last()
         assertEquals(listOf(LoggedSet(85.0, 6, 8)), saved.exercises.single().sets)
         assertEquals(1, vm.data.standardPlan!!.nextDay)
-        rule.onNodeWithText("In den Plan übernehmen").performScrollTo().performClick()
+        rule.onNodeWithText("Bankdrücken hatte 3 Sätze weniger.").assertExists()
+        rule.onNodeWithText("In den Plan").performScrollTo().performClick()
         // Nicht mehr erreichte Übungen bleiben im Plan.
         assertEquals(5, vm.data.standardPlan!!.days[0].items.size)
         assertEquals(1, vm.data.standardPlan!!.days[0].items[0].sets)
@@ -177,7 +252,7 @@ class AppFlowTest {
     fun `Max-Versuch ersetzt die Saetze und endet nach Fehlversuch`() {
         load()
         rule.runOnUiThread { vm.start(vm.data.standardPlan!!, vm.data.standardPlan!!.days[0], false, null) }
-        tap("Max-Versuch")
+        menu("Max-Versuch")
         shot("08-max")
         tap("Aufwärmen starten")
         assertEquals(7, vm.running.session!!.items[0].sets.size)
@@ -199,13 +274,14 @@ class AppFlowTest {
     fun `Erstes Oeffnen und erste Einheit ohne Verlauf`() {
         shot("11-erster-start")
         assertEquals(3, vm.data.plans.size)
+        openDay()
         tap("Training starten")
         tap("Ohne Angabe starten")
         shot("12-erste-einheit")
         tapIcon("Gewicht erhöhen")
         tap("Satz 1 fertig")
         assertEquals(22.5, vm.running.session!!.items[0].sets[1].kg, 0.0)
-        tap("Beenden")
+        askToEnd()
         tap("Einheit verwerfen")
         tap("Ja, verwerfen")
         assertNull(vm.running.session)
@@ -214,7 +290,11 @@ class AppFlowTest {
 
     @Test
     fun `Einheit auslassen und zuruecknehmen`() {
+        openDay()
+        tapIcon("Mehr zu diesem Training")
+        shot("13a-menue")
         tap("Einheit auslassen")
+        assertEquals(Screen.Training, vm.screen)
         shot("13-ausgelassen")
         assertEquals(1, vm.data.standardPlan!!.nextDay)
         assertTrue(vm.data.sessions.single().skipped)
@@ -230,7 +310,8 @@ class AppFlowTest {
         tapIcon("Zurück")
         tap("Push Pull Beine")
         shot("15-plaene")
-        rule.onAllNodesWithText("Push Pull Beine").onFirst().performClick()
+        tap("Plan bearbeiten")
+        rule.waitForIdle()
         shot("16-plan")
         rule.onNodeWithText("Push A").performScrollTo().performClick()
         tap("Bankdrücken")
@@ -242,8 +323,17 @@ class AppFlowTest {
         tapIcon("Zurück")
         tap("Plan speichern")
         assertEquals("dips", vm.data.standardPlan!!.days[0].items.last().exerciseId)
-        tap("Als Standard")
+        tap("Push Pull Beine")
+        tap("Ganzkörper")
         assertEquals("Ganzkörper", vm.data.standardPlan!!.name)
+        assertFalse(vm.planMenu)
+        // Zurück klappt zuerst die Auswahl zu.
+        tap("Ganzkörper")
+        rule.waitForIdle()
+        assertTrue(vm.planMenu)
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        assertFalse(vm.planMenu)
+        assertEquals(Screen.Training, vm.screen)
     }
 
     @Test
@@ -257,11 +347,22 @@ class AppFlowTest {
         shot("21-statistik")
         rule.runOnUiThread { vm.tab(Screen.Body) }
         shot("22-koerper")
-        tap("Messung")
+        tapIcon("Messung eintragen")
         shot("23-messung")
-        rule.onNodeWithContentDescription("Gewicht in kg").performTextInput("81,9")
-        tap("Messung speichern")
-        assertEquals(81.9, vm.data.bodyKg!!, 0.0)
+        // Nur angefasste Werte werden gespeichert, die anderen stehen blass als Vorlage da.
+        rule.onNodeWithContentDescription("Gewicht verringern").performClick()
+        tapIcon("Bauch erhöhen")
+        shot("23b-messung-neu")
+        tap("Speichern")
+        val saved = vm.data.measurements.maxBy { it.at }
+        assertEquals(82.3, saved.kg!!, 0.0)
+        assertEquals(86.5, saved.belly!!, 0.0)
+        assertNull(saved.fatPct)
+        assertEquals(Screen.Body, vm.screen)
+        // Eine alte Messung ändern und löschen.
+        rule.runOnUiThread { vm.open(Screen.Measure(saved.id)) }
+        tapIcon("Messung löschen")
+        assertTrue(vm.data.measurements.none { it.id == saved.id })
         rule.runOnUiThread { vm.open(Screen.ExerciseEdit()) }
         shot("24-eigene-uebung")
         rule.runOnUiThread { vm.replace(Screen.Cardio) }
@@ -272,7 +373,7 @@ class AppFlowTest {
         shot("26-lauf")
         tap("Lauf speichern")
         assertEquals(5.2, vm.data.sessions.last().distanceKm!!, 0.0)
-        assertEquals(426, vm.data.sessions.last().kcal)
+        assertEquals(428, vm.data.sessions.last().kcal)
     }
 
     @Test
@@ -294,13 +395,43 @@ class AppFlowTest {
     }
 
     @Test
+    fun `Jede Uebung hat ihr Bild und die Quellen stehen in der App`() {
+        val missing = vm.data.allExercises().filter { ExerciseImages.load(app, it.id, 1) == null }
+        // Für diese fünf gibt es in der Quelle keine Zeichnung, sie zeigen das Muskelbild.
+        val noPicture = setOf("band_brustdruecken", "band_schulterdruecken", "band_seitheben", "band_curls", "band_trizeps")
+        assertEquals(noPicture, missing.map { it.id }.toSet())
+        val single = vm.data.allExercises().filter { it.id !in noPicture && ExerciseImages.load(app, it.id, 2) == null }
+        assertEquals(setOf("plank", "wandsitz", "dead_hang", "ab_wheel"), single.map { it.id }.toSet())
+
+        rule.runOnUiThread { vm.open(Screen.ExerciseInfo("bankdruecken")) }
+        rule.onNodeWithContentDescription("Bankdrücken, Position 2 von 2").assertExists()
+        rule.onNodeWithText("Gerät: Langhantel").performScrollTo()
+        shot("52-anleitung-muskeln")
+        rule.runOnUiThread { vm.open(Screen.ExerciseInfo("plank")) }
+        rule.onNodeWithContentDescription("Unterarmstütz, Haltung").assertExists()
+        shot("53-halteuebung")
+        rule.runOnUiThread {
+            vm.saveExercise(Exercise("", "Fasssprung", Equipment.KOERPERGEWICHT, listOf(Muscle.QUADRIZEPS)))
+            vm.open(Screen.Library(LibraryMode.STOEBERN))
+        }
+        rule.onNodeWithContentDescription("Suche").performTextInput("sprung")
+        shot("54-eigene-ohne-bild")
+
+        rule.runOnUiThread { vm.open(Screen.Options) }
+        rule.onNodeWithText("Bildquellen").performScrollTo().performClick()
+        shot("55-bildquellen")
+        tap("Lizenz CC BY-SA 4.0")
+        assertEquals("https://creativecommons.org/licenses/by-sa/4.0/", shadowOf(app).nextStartedActivity.dataString)
+    }
+
+    @Test
     fun `Handywechsel ueber die Einstellungen`() {
         load()
         tapIcon("Einstellungen")
         shot("27-einstellungen")
         val file = vm.exportJson()
         val old = vm.data
-        tap("Alles exportieren")
+        rule.onNodeWithText("Alles exportieren").performScrollTo().performClick()
         val chooser = shadowOf(app).nextStartedActivity
         assertEquals(Intent.ACTION_CHOOSER, chooser.action)
         @Suppress("DEPRECATION")
@@ -350,8 +481,952 @@ class AppFlowTest {
         assertEquals(6, s.items.size)
         assertFalse(vm.data.standardPlan!!.days[0].items.any { it.exerciseId == "butterfly" })
         rule.runOnUiThread { vm.select(0) }
-        rule.onAllNodesWithText("Letztes Mal: ", substring = true).onFirst().performScrollTo().performClick()
+        rule.onNodeWithContentDescription("Verlauf").performScrollTo().performClick()
         assertEquals(Screen.ExerciseInfo("bankdruecken", history = true), vm.screen)
-        assertTrue(rule.onAllNodesWithText("Getestetes Max").fetchSemanticsNodes().isNotEmpty())
+        assertTrue(rule.onAllNodesWithText("1RM, getestet").fetchSemanticsNodes().isNotEmpty())
+        tapIcon("Zurück")
+        assertEquals(Screen.Workout, vm.screen)
+        menu("Verlauf ansehen")
+        assertEquals(Screen.ExerciseInfo("bankdruecken", history = true), vm.screen)
+        assertNull(vm.sheet)
+    }
+
+    @Test
+    fun `1RM steht am Satz, an der Empfehlung und im Abschluss`() {
+        load()
+        startFirst()
+        // Letztes Mal 82,5 × 8 = 104,5. Der Vorschlag 85 × 6 = 102 wäre schwächer, ab 7 Wiederholungen ist er stärker.
+        assertTrue(rule.onAllNodesWithText("104,5").fetchSemanticsNodes().isNotEmpty())
+        rule.onNodeWithText("1RM\u00A0102").assertExists()
+        rule.onNodeWithText("Ab 7 Wdh. stärker").assertExists()
+        tap("Übernehmen")
+        rule.onNodeWithText("−2,5").assertExists()
+        rule.onNodeWithText("Übernehmen").assertDoesNotExist()
+        tapIcon("Wiederholungen erhöhen")
+        rule.onNodeWithText("104,8").assertExists()
+        rule.onNodeWithText("+0,3").assertExists()
+        rule.onNodeWithText("Übernehmen").assertDoesNotExist()
+        shot("56-1rm-uebernommen")
+        tap("RPE")
+        rule.onNodeWithText("Eine wäre noch gegangen").assertExists()
+        shot("57-rpe-info")
+        rule.runOnUiThread { vm.sheet = null }
+        tap("Satz 1 fertig")
+        shot("58-1rm-pause")
+        rule.runOnUiThread { vm.finishSession() }
+        rule.onNodeWithText("Bester Satz").performScrollTo()
+        assertTrue(rule.onAllNodesWithText("104,8").fetchSemanticsNodes().isNotEmpty())
+        shot("59-1rm-abschluss")
+        rule.runOnUiThread { vm.tab(Screen.Statistics) }
+        rule.onNodeWithText("Bestwerte").performScrollTo().performClick()
+        assertEquals(Screen.Bests, vm.screen)
+        assertTrue(rule.onAllNodesWithText("Heute, 1RM\u00A0104,8").fetchSemanticsNodes().isNotEmpty())
+        shot("60-1rm-bestwerte")
+    }
+
+    @Test
+    fun `Aufwaermsaetze stehen vor dem ersten Satz und zaehlen nicht mit`() {
+        load()
+        startFirst()
+        menu("Aufwärmsätze hinzufügen")
+        shot("42-aufwaermen")
+        val sets = vm.running.session!!.items[0].sets
+        assertEquals(listOf(42.5 to 5, 57.5 to 3, 70.0 to 2), sets.take(3).map { it.kg to it.reps })
+        repeat(3) { tap("Aufw. ${it + 1} fertig"); endRest() }
+        tap("Satz 1 fertig")
+        shot("43-nach-dem-aufwaermen")
+        rule.runOnUiThread { vm.finishSession() }
+        val done = vm.data.sessions.last()
+        assertEquals(4, done.exercises.single().sets.size)
+        assertEquals(1, done.exercises.single().workSets.size)
+        assertEquals(done.exercises.single().workSets.sumOf { it.kg * it.reps }, done.volume, 0.0)
+    }
+
+    @Test
+    fun `Uebung ersetzen behaelt fertige Saetze und fragt nach dem Plan`() {
+        load()
+        startFirst()
+        tap("Satz 1 fertig")
+        menu("Übung ersetzen")
+        shot("44-ersetzen")
+        rule.onNodeWithText("Bankdrücken").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Suche").performTextInput("butterfly")
+        rule.onAllNodesWithText("Butterfly").onFirst().performClick()
+        val s = vm.running.session!!
+        assertEquals(listOf("bankdruecken", "butterfly"), s.items.take(2).map { it.exerciseId })
+        assertEquals(1, s.current)
+        assertEquals(1, s.items[0].sets.size)
+        assertEquals(3, s.items[1].sets.size)
+        assertNull(s.restEndsAt)
+        shot("45-ersetzt")
+        rule.runOnUiThread { vm.finishSet(SetState.FERTIG); vm.finishSession() }
+        rule.waitForIdle()
+        shot("46-abschluss-ersetzt")
+        rule.onNodeWithText("Butterfly statt Bankdrücken.").assertExists()
+        // Ohne Zustimmung bleibt der Plan, wie er war.
+        assertEquals("bankdruecken", vm.data.standardPlan!!.days[0].items[0].exerciseId)
+        rule.onNodeWithText("In den Plan").performScrollTo().performClick()
+        val item = vm.data.standardPlan!!.days[0].items[0]
+        assertEquals("butterfly" to 4, item.exerciseId to item.sets)
+        assertEquals(5, vm.data.standardPlan!!.days[0].items.size)
+    }
+
+    @Test
+    fun `Unberuehrte Uebung wird an Ort und Stelle ersetzt`() {
+        load()
+        startFirst()
+        rule.runOnUiThread { vm.replaceExercise("butterfly") }
+        val s = vm.running.session!!
+        assertEquals(5, s.items.size)
+        assertEquals("butterfly" to 4, s.items[0].exerciseId to s.items[0].sets.size)
+    }
+
+    @Test
+    fun `Notiz erscheint beim naechsten Mal wieder`() {
+        load()
+        startFirst()
+        menu("Notiz schreiben")
+        rule.onNodeWithContentDescription("Erscheint beim nächsten Mal unter dem Namen").performTextInput("Bank auf Stufe 4")
+        shot("47-notiz")
+        tap("Notiz speichern")
+        rule.onNodeWithText("Notiz: Bank auf Stufe 4").assertExists()
+        tap("Satz 1 fertig")
+        rule.runOnUiThread { vm.finishSession() }
+        startFirst()
+        rule.waitForIdle()
+        rule.onNodeWithText("Notiz vom letzten Mal: Bank auf Stufe 4").assertExists()
+        // Auch in der Umzugsdatei.
+        assertEquals("Bank auf Stufe 4", BackupCodec.decode(vm.exportJson()).data.sessions.last().exercises[0].note)
+    }
+
+    @Test
+    fun `Leiste fuehrt aus jedem Bereich zurueck ins Training`() {
+        load()
+        startFirst()
+        tap("Satz 1 fertig")
+        tapIcon("Training minimieren")
+        rule.onNodeWithText("Push A läuft").assertIsDisplayed()
+        shot("48-leiste-training")
+        listOf("Statistik", "Körper").forEach {
+            tap(it)
+            rule.onNodeWithText("Satz 2 von 4, Bankdrücken").assertIsDisplayed()
+        }
+        tap("Statistik")
+        shot("49-leiste-statistik")
+        tap("Push A läuft")
+        assertEquals(Screen.Workout, vm.screen)
+    }
+
+    private fun statTour(prefix: String) {
+        listOf("Muskeln", "Bankdrücken", "Bestwerte", "Ordnen").forEachIndexed { i, text ->
+            rule.onAllNodesWithText(text).onFirst().performScrollTo()
+            shot("$prefix-$i-uebersicht")
+        }
+        listOf(
+            "uebung" to Screen.StatExercise("bankdruecken"), "muskeln" to Screen.StatMuscles, "muskel" to Screen.StatMuscle(Muscle.BRUST),
+            "zyklen" to Screen.Cycles, "karte" to Screen.CardNew, "ordnen" to Screen.CardOrder, "bestwerte" to Screen.Bests, "woche" to Screen.NextWeek,
+        ).forEach { (name, screen) ->
+            rule.runOnUiThread { vm.open(screen) }
+            shot("$prefix-$name")
+            rule.runOnUiThread { vm.back() }
+        }
+    }
+
+    /** Ein halbes Jahr mit Zyklen aus vier harten Wochen und Deload, dazu das Soll des laufenden Zyklus. */
+    private fun halfYear(): AppData {
+        val base = history()
+        val plan = base.standardPlan!!
+        val now = System.currentTimeMillis()
+        val monday = Rules.monday(LocalDate.now()).toEpochDay()
+        val sessions = (26 downTo 0).flatMap { week ->
+            val deload = (week + 1) % 5 == 0
+            plan.days.take(3).mapIndexedNotNull { d, day ->
+                val date = LocalDate.ofEpochDay(monday - week * 7L + d * 2)
+                if (date > LocalDate.now()) return@mapIndexedNotNull null
+                Session(
+                    title = day.name, planId = plan.id, dayId = day.id, durationSec = 3700L + d * 300, kcal = 310, deload = deload,
+                    startedAt = minOf(now, date.atTime(12, 0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()),
+                    exercises = day.items.map { item ->
+                        val top = if (item.exerciseId == "bankdruecken") 85.0 else 60.0
+                        // Das Schulterdrücken steht seit Wochen.
+                        val kg = (if (item.exerciseId == "schulterdruecken_lh") 50.0 else top - week / 2 * 1.25) * if (deload) 0.9 else 1.0
+                        LoggedExercise(item.exerciseId, item.repMin, item.repMax, List(if (deload) 2 else item.sets) { n -> LoggedSet(kg, item.repMax - n / 2, 7 + n / 2) })
+                    },
+                )
+            }
+        }
+        val start = monday - 21
+        val cycle = Cycle(plan.id, start, 4, plan.days.take(3).map { d -> CycleDay(d.id, d.items.sumOf { it.sets }, d.items.size * 2) })
+        return base.copy(plans = base.plans.map { if (it.id == plan.id) it.copy(cycleStart = start) else it }, sessions = sessions, cycles = listOf(cycle))
+    }
+
+    @Test
+    fun `Statistik zeigt Karten, Details und merkt sich die eigene Ordnung`() {
+        rule.runOnUiThread { vm.import(Backup(data = halfYear())); vm.message = null; vm.tab(Screen.Statistics) }
+        shot("70-statistik")
+        rule.onNodeWithText("Verglichen mit den 3 Monaten davor").assertExists()
+        rule.onNodeWithText("vom Plan", substring = true).assertExists()
+        statTour("71-stat")
+        // Kennzahl ändern und Zeitraum wechseln: beides bleibt gemerkt.
+        rule.onNodeWithContentDescription("Kennzahl Trainings, ändern").performScrollTo().performClick()
+        shot("72-kennzahl")
+        tap("Volumen")
+        assertEquals(Metric.VOLUMEN, vm.data.settings.statCards!!.first().metric)
+        rule.onNodeWithText("Jahr").performScrollTo().performClick()
+        assertEquals(StatSpan.JAHR, vm.data.settings.statSpan)
+        shot("73-jahr")
+        statTour("73-jahr")
+        rule.onNodeWithText("3 Monate").performScrollTo().performClick()
+        // Der Titel öffnet die Details der Übung, Berühren der Kurve zeigt Datum und Wert.
+        rule.onNodeWithText("Bankdrücken").performScrollTo().performClick()
+        assertEquals("bankdruecken", (vm.screen as Screen.StatExercise).id)
+        rule.onNodeWithContentDescription("1RM, Verlauf von", substring = true).performTouchInput { click(centerRight.copy(x = width * 0.4f)) }
+        rule.onNodeWithText("Woche ab", substring = true).assertExists()
+        shot("74-beruehrt")
+        rule.onNodeWithText("RPE").performScrollTo().performClick()
+        rule.onNodeWithContentDescription("RPE, Verlauf von", substring = true).assertExists()
+        shot("74-rpe")
+        rule.onAllNodesWithText("Mo, ", substring = true)[2].performScrollTo()
+        shot("74-einheiten")
+        tapIcon("Andere Übung")
+        shot("75-andere")
+        rule.runOnUiThread { vm.sheet = null; vm.back() }
+        // Neue Karte für einen Muskel.
+        rule.runOnUiThread { vm.open(Screen.CardNew) }
+        tap("Muskel")
+        shot("76-neue-karte-muskel")
+        tap("Körper")
+        shot("76-neue-karte-koerper")
+        tap("Training")
+        shot("76-neue-karte-training")
+        tap("Muskel")
+        tap("Karte hinzufügen")
+        val cards = vm.data.settings.statCards!!
+        assertEquals(CardKind.MUSKEL, cards[cards.indexOfLast { it.kind.own }].kind)
+        rule.onNodeWithText("Brust").performScrollTo()
+        shot("77-karte-muskel")
+        // Ordnen per Ziehen, Entfernen und Zurückholen.
+        rule.runOnUiThread { vm.message = null; vm.open(Screen.CardOrder) }
+        rule.onNodeWithContentDescription("Zyklus verschieben").performTouchInput { down(center); moveBy(androidx.compose.ui.geometry.Offset(0f, 40f)); repeat(8) { moveBy(androidx.compose.ui.geometry.Offset(0f, height / 6f)) }; up() }
+        rule.waitForIdle()
+        assertTrue(vm.data.settings.statCards!!.indexOfFirst { it.kind == CardKind.ZYKLUS } > 1)
+        tapIcon("Bestwerte entfernen")
+        assertTrue(vm.data.settings.statCards!!.none { it.kind == CardKind.BESTWERTE })
+        shot("78-ordnen")
+        rule.runOnUiThread { vm.message = null }
+        rule.onNodeWithText("Bestwerte").performScrollTo().performClick()
+        assertEquals(CardKind.BESTWERTE, vm.data.settings.statCards!!.last().kind)
+        // Zyklus davor
+        rule.runOnUiThread { vm.open(Screen.Cycles) }
+        rule.onNodeWithText("Plan geschafft").assertExists()
+        rule.onNodeWithText("Plan geschafft").performScrollTo()
+        shot("79-zyklus")
+        rule.onNodeWithText("1RM gegen", substring = true).performScrollTo()
+        shot("79-zyklus-1rm")
+        tapIcon("Zyklus davor")
+        rule.onNodeWithText("Plan geschafft").assertDoesNotExist()
+    }
+
+    /** 360 dp ist die Breite vieler Handys, zum Beispiel der Galaxy S. */
+    private fun small(prefix: String) {
+        load()
+        shot("$prefix-training")
+        openDay()
+        shot("$prefix-tag")
+        rule.onNodeWithText("Training starten").assertIsDisplayed()
+        startFirst()
+        shot("$prefix-einheit")
+        tap("Satz 1 fertig")
+        shot("$prefix-pause")
+        rule.onNodeWithText("Satz 2 fertig").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Restzeit", substring = true).assertIsDisplayed().performClick()
+        shot("$prefix-pause-knoepfe")
+        rule.onNodeWithText("Pause beenden").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Mehr zu dieser Übung").performScrollTo().performClick()
+        shot("$prefix-menue")
+        rule.onNodeWithText("Satz hinzufügen").assertIsDisplayed()
+        rule.runOnUiThread { vm.sheet = null; vm.tab(Screen.Statistics) }
+        shot("$prefix-statistik")
+        statTour("$prefix-stat")
+        rule.runOnUiThread { vm.addExercise("negativbank"); vm.open(Screen.Workout) }
+        shot("$prefix-langer-name")
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "de-w360dp-h695dp-480dpi")
+    fun `Schmales Handy`() = small("50-schmal")
+
+    @Test
+    @Config(sdk = [35], qualifiers = "de-w360dp-h640dp-320dpi", fontScale = 1.3f)
+    fun `Kleines Handy mit grosser Schrift`() = small("51-gross")
+
+    @Test
+    fun `Schweigt Samsung Health, sagt es die App`() {
+        val now = System.currentTimeMillis()
+        load()
+        FakeHealth.state = HealthState.VERBUNDEN
+        FakeHealth.feed = HealthFeed(listOf(StepSource("Handy", 1200, now)))
+        rule.runOnUiThread { vm.tab(Screen.Body); vm.syncHealth(force = true) }
+        rule.waitUntil(5_000) { vm.feed.steps.isNotEmpty() }
+        rule.runOnUiThread { vm.message = null }
+        rule.onNodeWithText("Samsung Health liefert gerade nichts").assertIsDisplayed()
+        shot("58-samsung-still")
+        FakeHealth.feed = HealthFeed(listOf(StepSource("Samsung Health", 3500, now), StepSource("Handy", 1200, now)), WatchWorkout("k", now, now, false, Source.UHR, title = "Anderes Training"), now)
+        rule.runOnUiThread { vm.syncHealth(force = true) }
+        rule.waitUntil(5_000) { vm.feed.samsungAt != null }
+        rule.onNodeWithText("Samsung Health liefert gerade nichts").assertDoesNotExist()
+        rule.runOnUiThread { vm.message = null; vm.open(Screen.Options) }
+        rule.onNodeWithText("Letztes Training").performScrollTo()
+        rule.onNodeWithText("Zugriff").performScrollTo()
+        shot("59-uhr-quellen")
+    }
+
+    /** Körper-Seiten mit Daten der Uhr, denen die neuen Rechte noch fehlen. */
+    private fun bodyTour(prefix: String) {
+        load()
+        FakeHealth.state = HealthState.VERBUNDEN
+        FakeHealth.mayReadBody = false
+        rule.runOnUiThread { vm.tab(Screen.Body); vm.syncHealth(force = true) }
+        rule.waitUntil(5_000) { vm.accessMissing }
+        rule.runOnUiThread { vm.message = null }
+        shot("$prefix-hinweis")
+        tap("Nicht jetzt")
+        rule.onNodeWithText("Erlauben").assertDoesNotExist()
+        shot("$prefix-koerper")
+        rule.onNodeWithText("Puls im Schlaf").performScrollTo()
+        rule.onNodeWithText("Sport", substring = true).performScrollTo()
+        shot("$prefix-kacheln")
+        rule.onNodeWithText("Kraftwerte", substring = true).performScrollTo()
+        shot("$prefix-koerper-unten")
+        rule.runOnUiThread { vm.open(Screen.Energy) }
+        shot("$prefix-verbrauch")
+        rule.runOnUiThread { vm.replace(Screen.Steps) }
+        shot("$prefix-schritte")
+        rule.runOnUiThread { vm.replace(Screen.Sport) }
+        shot("$prefix-sport")
+        rule.runOnUiThread { vm.replace(Screen.BodyData) }
+        shot("$prefix-koerperdaten")
+        rule.onNodeWithText("Alle Messungen").performScrollTo()
+        shot("$prefix-koerperdaten-unten")
+        rule.runOnUiThread { vm.replace(Screen.Measure()) }
+        shot("$prefix-messung")
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "de-w360dp-h695dp-480dpi")
+    fun `Koerper auf schmalem Handy`() = bodyTour("56")
+
+    @Test
+    @Config(sdk = [35], qualifiers = "de-w360dp-h640dp-320dpi", fontScale = 1.3f)
+    fun `Koerper auf kleinem Handy mit grosser Schrift`() = bodyTour("57")
+
+    // ---- Gainsferatu als Coach ----
+
+    private fun coach(level: CoachLevel) = rule.runOnUiThread { vm.setCoach(level) }
+
+    @Test
+    fun `Woanders trainieren tauscht nur fuer heute`() {
+        load()
+        coach(CoachLevel.VIEL)
+        openDay()
+        shot("60-ort-studio")
+        val plan = vm.data.standardPlan!!
+        tap("Studio")
+        shot("61-ort-wahl")
+        tap("Zuhause")
+        shot("62-zuhause")
+        rule.onNodeWithText("Heute zuhause.").assertIsDisplayed()
+        rule.onNodeWithText("statt Bankdrücken").assertIsDisplayed()
+        tapIcon("Anderen Ersatz für Bankdrücken wählen")
+        shot("63-ersatz-wahl")
+        tap("Liegestütz")
+        assertEquals("liegestuetz", vm.data.today!!.swaps.values.single())
+        tap("Zuhause")
+        tap("Anderer Ort")
+        rule.waitForIdle()
+        tap("Kurzhanteln")
+        tap("Ort merken")
+        rule.onNodeWithContentDescription("Name").performTextInput("Bei Oma")
+        shot("64-neuer-ort")
+        tap("Für heute übernehmen")
+        shot("65-bei-oma")
+        assertEquals(setOf(Gear.KURZHANTEL), vm.data.today!!.place.gear)
+        assertTrue(vm.data.places.any { it.name == "Bei Oma" })
+        rule.runOnUiThread { vm.trainAt(plan, plan.days[0], vm.data.places.first { it.id == Place.HOTEL }) }
+        shot("66-hotel")
+
+        tap("Training starten")
+        tap("4")
+        rule.waitForIdle()
+        shot("67-hotel-training")
+        assertEquals("Hotel", vm.running.session!!.place!!.name)
+        tap("Satz 1 fertig")
+        shot("68-hotel-pause")
+        rule.runOnUiThread { vm.finishSession() }
+        rule.waitForIdle()
+        shot("69-hotel-abschluss")
+        rule.onNodeWithText("Im Training geändert").assertDoesNotExist()
+        assertNull(vm.data.today)
+        assertEquals(plan.days, vm.data.plans.first { it.id == plan.id }.days)
+        assertEquals(1, vm.data.plans.first { it.id == plan.id }.nextDay)
+        assertEquals("liegestuetz", vm.data.sessions.last().exercises.single().exerciseId)
+    }
+
+    @Test
+    fun `Der andere Ort gilt am naechsten Tag nicht mehr`() {
+        load()
+        val plan = vm.data.standardPlan!!
+        rule.runOnUiThread { vm.update { it.copy(today = Today(LocalDate.now().toEpochDay() - 1, Place.defaults[2])) } }
+        openDay()
+        rule.waitForIdle()
+        assertNull(vm.todayAway(plan, plan.days[0]))
+        rule.onNodeWithText("Studio").assertIsDisplayed()
+    }
+
+    @Test
+    fun `Trainingsort im Plan und fuer einen Tag`() {
+        load()
+        rule.runOnUiThread {
+            vm.draft = vm.data.standardPlan
+            vm.open(Screen.PlanEdit)
+        }
+        shot("70-plan-ort")
+        tap("Studio")
+        shot("71-plan-ort-wahl")
+        tap("Zuhause")
+        assertEquals("zuhause", vm.draft!!.placeId)
+        rule.runOnUiThread { vm.open(Screen.DayEdit(vm.draft!!.days[1].id)) }
+        shot("72-tag-ort")
+        tap("Zuhause")
+        tap("Hotel")
+        assertEquals(Place.HOTEL, vm.draft!!.days[1].placeId)
+        rule.runOnUiThread { vm.back() }
+        shot("73-plan-mit-tag")
+    }
+
+    @Test
+    fun `Stufen stehen in den Einstellungen`() {
+        tapIcon("Einstellungen")
+        rule.onNodeWithText("Redet mit: Normal").performScrollTo()
+        shot("74-einstellungen")
+        tap("Redet mit: Normal")
+        shot("75-stufen")
+        tap("Viel")
+        shot("76-stufen-viel")
+        assertEquals(CoachLevel.VIEL, vm.data.settings.coach)
+    }
+
+    private fun set(kg: Double, reps: Int, rpe: Int) = rule.runOnUiThread {
+        val s = vm.running.session!!
+        vm.editSet(s.current, s.items[s.current].openIndex) { it.copy(kg = kg, reps = reps, rpe = rpe) }
+        vm.finishSet(SetState.FERTIG)
+    }
+
+    private fun coachTour(prefix: String, level: CoachLevel) {
+        load()
+        coach(level)
+        startFirst()
+        rule.waitForIdle()
+        set(85.0, 8, 8)
+        shot("$prefix-bestwert")
+        assertEquals(SayKind.BESTWERT, vm.running.session!!.say!!.kind)
+        endRest()
+        assertNull(vm.running.session!!.say)
+        set(85.0, 5, 10)
+        shot("$prefix-hilfe")
+        tap("+30 s")
+        assertNull(vm.running.session!!.say)
+        rule.runOnUiThread {
+            vm.reopenSet(1)
+            vm.running.session!!.let { vm.finishSet(SetState.FERTIG) }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithText("Nächster mit 80\u00A0kg").performClick()
+        assertEquals(80.0, vm.running.session!!.items[0].sets[2].kg, 0.0)
+        rule.runOnUiThread {
+            vm.reopenSet(1)
+            vm.editSet(0, 1) { it.copy(reps = 7, rpe = 8) }
+            vm.finishSet(SetState.FERTIG)
+        }
+        set(82.5, 7, 8)
+        set(82.5, 7, 8)
+        endRest()
+        shot("$prefix-zusatzsatz")
+        assertEquals(SayKind.ZUSATZSATZ, vm.running.session!!.say!!.kind)
+        tap("Satz dazu")
+        rule.waitForIdle()
+        shot("$prefix-zusatzsatz-offen")
+        rule.onNodeWithText("Zusatzsatz fertig").performClick()
+        rule.waitForIdle()
+        assertEquals(SetKind.ZUSATZ, vm.running.session!!.items[0].sets.last().kind)
+        shot("$prefix-zusatzsatz-fertig")
+        rule.runOnUiThread { vm.finishSession() }
+        rule.waitForIdle()
+        shot("$prefix-abschluss")
+        assertEquals(SetKind.ZUSATZ, vm.data.sessions.last().exercises[0].sets.last().kind)
+    }
+
+    @Test
+    fun `Coach im Training, Stufe Normal`() = coachTour("80", CoachLevel.NORMAL)
+
+    @Test
+    fun `Coach im Training, Stufe Viel`() = coachTour("81", CoachLevel.VIEL)
+
+    @Test
+    @Config(sdk = [35], qualifiers = "de-w360dp-h640dp-320dpi", fontScale = 1.3f)
+    fun `Coach auf kleinem Handy mit grosser Schrift`() {
+        coachTour("82", CoachLevel.VIEL)
+        rule.runOnUiThread {
+            vm.tab(Screen.Training)
+            val plan = vm.data.standardPlan!!
+            vm.trainAt(plan, plan.days[plan.nextDay], vm.data.places.first { it.id == Place.HOTEL })
+            vm.open(Screen.Day(plan.days[plan.nextDay].id))
+        }
+        shot("82-hotel")
+        tap("Hotel")
+        shot("82-ort-wahl")
+        tap("Anderer Ort")
+        shot("82-neuer-ort")
+    }
+
+    /** Plan mit einem Armtag und stehendem Schulterdrücken. */
+    private fun arms() = rule.runOnUiThread {
+        val day = PlanDay(name = "Arme", items = listOf("schulterdruecken_lh", "curls_kh", "seitheben_kh", "trizeps_kabel").map { PlanItem(exerciseId = it, repMin = 8, repMax = 10, restSec = 90) })
+        val plan = Plan(name = "Test", days = listOf(day), cycleStart = LocalDate.now().toEpochDay())
+        val now = System.currentTimeMillis()
+        val sessions = (1..3).map { Session(title = "Arme", startedAt = now - it * 7 * Rules.DAY_MS, exercises = listOf(LoggedExercise("schulterdruecken_lh", 8, 10, List(3) { LoggedSet(55.0, 9, 8) }))) }
+        vm.import(Backup(data = AppData(plans = listOf(plan), standardPlanId = plan.id, sessions = sessions)))
+        vm.message = null
+        vm.setCoach(CoachLevel.VIEL)
+    }
+
+    private fun proposals(prefix: String) {
+        arms()
+        startFirst()
+        rule.waitForIdle()
+        shot("$prefix-alternative")
+        rule.onNodeWithText("Mal Arnold Press?").assertExists()
+        tap("Heute tauschen")
+        assertEquals("arnold_press", vm.running.session!!.items[0].exerciseId)
+        rule.runOnUiThread { vm.select(1) }
+        rule.waitForIdle()
+        shot("$prefix-supersatz")
+        tap("Verbinden")
+        rule.waitForIdle()
+        shot("$prefix-verbunden")
+        val s = vm.running.session!!
+        assertEquals(listOf("arnold_press", "curls_kh", "trizeps_kabel", "seitheben_kh"), s.items.map { it.exerciseId })
+        assertEquals(1..2, s.supersetOf(1))
+        assertEquals(2, s.proposals)
+    }
+
+    @Test
+    fun `Alternative und Supersatz vor dem ersten Satz`() {
+        proposals("83")
+        set(14.0, 9, 8)
+        rule.waitForIdle()
+        assertEquals(2, vm.running.session!!.current)
+        // Ein Nein bleibt zwei Wochen gemerkt.
+        rule.runOnUiThread { vm.discardSession() }
+        arms()
+        startFirst()
+        rule.waitForIdle()
+        tap("Nein")
+        assertEquals(false, vm.data.coach.events.single().accepted)
+        rule.runOnUiThread { vm.discardSession() }
+        startFirst()
+        assertNull(vm.running.session!!.say)
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "de-w360dp-h695dp-480dpi")
+    fun `Vorschlaege auf schmalem Handy`() = proposals("84")
+
+    @Test
+    fun `In der Pause steht schon die naechste Uebung da`() {
+        load()
+        startFirst()
+        rule.runOnUiThread {
+            repeat(3) { vm.finishSet(SetState.FERTIG); vm.continueAfterRest() }
+            assertEquals(0, vm.running.session!!.current)
+            vm.finishSet(SetState.FERTIG)
+            if (vm.running.session!!.say?.kind?.proposal == true) vm.answer(false)
+        }
+        rule.waitForIdle()
+        assertEquals(1, vm.running.session!!.current)
+        assertNotNull(vm.running.session!!.restEndsAt)
+        shot("89-pause-naechste")
+        rule.runOnUiThread { vm.continueAfterRest() }
+        assertEquals(1, vm.running.session!!.current)
+        assertNull(vm.running.session!!.restEndsAt)
+    }
+
+    @Test
+    fun `Pausen, 10RM und Toene einstellen`() {
+        load()
+        rule.runOnUiThread { vm.open(Screen.Options) }
+        rule.onNodeWithText("Pausen").performScrollTo()
+        shot("90-einstellungen-pause")
+        rule.onNodeWithText("10RM").performScrollTo().performClick()
+        rule.onNodeWithContentDescription("Pause zu Ende").performScrollTo().performClick()
+        rule.waitForIdle()
+        shot("91-einstellungen-toene")
+        assertFalse(Sounds.enabled(app, Sound.PAUSE_ENDE))
+        assertTrue(Sounds.enabled(app, Sound.ERFOLG))
+        var ended = false
+        Sounds.play(app, Sound.PAUSE_ENDE) { ended = true }
+        assertTrue(ended)
+        rule.runOnUiThread { vm.tab(Screen.Training) }
+        startFirst()
+        rule.waitForIdle()
+        rule.onAllNodesWithText("10RM").onFirst().assertIsDisplayed()
+        shot("92-training-10rm")
+        assertEquals(150, vm.running.session!!.items[0].restSec)
+        assertEquals(90, vm.running.session!!.items[3].restSec)
+    }
+
+    @Test
+    fun `Gewicht wischen und tippen ohne Einblendung`() {
+        load()
+        startFirst()
+        fun kg() = vm.running.session!!.items[0].sets[0].kg
+        // Zwei Raster nach links sind zwei Schritte mehr.
+        rule.onNodeWithContentDescription("Gewicht").performTouchInput { swipe(center, center.copy(x = center.x - 80.dp.toPx() - viewConfiguration.touchSlop), 400) }
+        assertEquals(87.5, kg(), 0.0)
+        rule.onNodeWithContentDescription("Gewicht verringern").performClick()
+        assertEquals(85.0, kg(), 0.0)
+        rule.onNodeWithContentDescription("Gewicht").performClick()
+        rule.waitForIdle()
+        assertNull(vm.sheet)
+        rule.onNodeWithContentDescription("Gewicht eintippen").performTextReplacement("61,25")
+        shot("93-tippen")
+        assertEquals(61.25, kg(), 0.0)
+        // Ohne die Eingabe zu bestätigen gilt sie trotzdem. Der nächste Satz beginnt wieder mit den drei Zahlen.
+        tap("Satz 1 fertig")
+        assertEquals(61.25, kg(), 0.0)
+        rule.onNodeWithContentDescription("Gewicht eintippen").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Wiederholungen").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithContentDescription("Wiederholungen eintippen").performTextReplacement("0")
+        assertEquals(1, vm.running.session!!.items[0].sets[1].reps)
+    }
+
+    @Test
+    fun `Fertigen Satz aendern, ohne die Pause zu stoeren`() {
+        load()
+        startFirst()
+        tap("Satz 1 fertig")
+        val ends = vm.running.session!!.restEndsAt
+        val doneAt = vm.running.session!!.items[0].sets[0].doneAt
+        rule.runOnUiThread { vm.reopenSet(0) }
+        rule.waitForIdle()
+        shot("94-satz-aendern")
+        rule.onNodeWithContentDescription("Wiederholungen erhöhen").performClick()
+        tap("Satz 1 sichern")
+        val set = vm.running.session!!.items[0].sets[0]
+        assertEquals(SetState.FERTIG to 9, set.state to set.reps)
+        assertEquals(doneAt, set.doneAt)
+        assertEquals(ends, vm.running.session!!.restEndsAt)
+        // Wer ohne Sichern weitergeht oder beendet, verliert den Satz nicht.
+        rule.runOnUiThread {
+            vm.reopenSet(0)
+            vm.select(1)
+            assertEquals(SetState.FERTIG, vm.running.session!!.items[0].sets[0].state)
+            vm.select(0)
+            vm.reopenSet(0)
+            vm.finishSession()
+        }
+        assertEquals(9, vm.data.sessions.last().exercises.single().sets.single().reps)
+    }
+
+    @Test
+    fun `Satz fertig in der Pause startet sie neu, bei 0 ist sie vorbei`() {
+        load()
+        startFirst()
+        tap("Satz 1 fertig")
+        rule.runOnUiThread { vm.changeRest(-60) }
+        val before = vm.running.session!!.restEndsAt!!
+        tap("Satz 2 fertig")
+        assertTrue(vm.running.session!!.restEndsAt!! > before + 50_000)
+        rule.runOnUiThread { vm.restOver() }
+        assertNotNull(vm.running.session!!.restEndsAt)
+        rule.runOnUiThread { vm.changeRest(-600) }
+        assertNull(vm.running.session!!.restEndsAt)
+        rule.onNodeWithContentDescription("Restzeit", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun `Lautsprecher und Einstellungen im Training`() {
+        load()
+        startFirst()
+        tapIcon("Töne stumm schalten")
+        assertTrue(Sounds.muted(app))
+        shot("95-stumm")
+        tapIcon("Menü")
+        tap("Zeit anhalten")
+        assertNotNull(vm.running.session!!.pausedAt)
+        tapIcon("Menü")
+        tap("Einstellungen")
+        rule.waitForIdle()
+        shot("96-einstellungen-im-training")
+        // Die neue Pause gilt gleich für die offenen Sätze.
+        rule.onNodeWithContentDescription("Grundübung verringern").performClick()
+        assertEquals(135, vm.running.session!!.items[0].sets[0].restSec)
+        rule.onNodeWithText("Ton wieder an").performScrollTo().performClick()
+        assertFalse(Sounds.muted(app))
+        tapIcon("Zurück")
+        assertEquals(Screen.Workout, vm.screen)
+    }
+
+    @Test
+    fun `Schwebender Timer nur mit Erlaubnis, in der Pause und ausserhalb der App`() {
+        load()
+        app.getSharedPreferences("schwebender_timer", 0).edit().clear().commit()
+        openDay()
+        tap("Training starten")
+        tap("4")
+        rule.waitForIdle()
+        shot("97-schwebend-erklaert")
+        tap("Einschalten")
+        assertEquals("android.settings.action.MANAGE_OVERLAY_PERMISSION", shadowOf(app).nextStartedActivity.action)
+        rule.runOnUiThread { vm.sheet = { de.gainsferatu.app.ui.FloatBlockedSheet(vm, rule.activity) } }
+        shot("98-schwebend-gesperrt")
+        rule.runOnUiThread { vm.sheet = null }
+        tap("Satz 1 fertig")
+        fun timers() = org.robolectric.shadow.api.Shadow.extract<org.robolectric.shadows.ShadowWindowManagerImpl>(app.getSystemService(android.view.WindowManager::class.java)).views.filterIsInstance<TimerView>()
+        rule.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+        assertTrue(timers().isEmpty())
+        rule.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        org.robolectric.shadows.ShadowSettings.setCanDrawOverlays(true)
+        rule.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+        val timer = timers().single()
+        val bitmap = Bitmap.createBitmap(timer.px(108f).toInt(), timer.px(56f).toInt(), Bitmap.Config.ARGB_8888)
+        timer.layout(0, 0, bitmap.width, bitmap.height)
+        timer.draw(Canvas(bitmap))
+        File("build/screenshots/99-schwebend.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        rule.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        assertTrue(timers().isEmpty())
+    }
+
+    @Test
+    fun `Banduebung mit Kilogramm`() {
+        rule.runOnUiThread {
+            val day = PlanDay(name = "Band", items = listOf(PlanItem(exerciseId = "band_seitheben", repMin = 12, repMax = 15), PlanItem(exerciseId = "band_row")))
+            val plan = Plan(name = "Band", days = listOf(day))
+            vm.import(Backup(data = AppData(plans = listOf(plan), standardPlanId = plan.id)))
+        }
+        startFirst()
+        rule.waitForIdle()
+        shot("85-band")
+        repeat(4) { tapIcon("Gewicht erhöhen") }
+        tap("Satz 1 fertig")
+        shot("86-band-pause")
+        rule.runOnUiThread { vm.finishSession() }
+        rule.waitForIdle()
+        shot("87-band-abschluss")
+        assertEquals(10.0, vm.data.sessions.single().exercises.single().sets.single().kg, 0.0)
+        rule.runOnUiThread { vm.open(Screen.ExerciseInfo("band_seitheben", history = true)) }
+        shot("88-band-verlauf")
+    }
+
+    @Test
+    fun `Plan aus Alpha Progression teilen, pruefen und mit Supersatz trainieren`() {
+        rule.runOnUiThread { vm.openImport("Mein Plan: https://alphaprogression.com/21PHYy") }
+        rule.waitUntil(10_000) { vm.importDraft != null }
+        shot("30-import-vorschau")
+        rule.onNodeWithText("Alle 29 Übungen erkannt. Schau kurz drüber.").assertIsDisplayed()
+        rule.onNodeWithText("Bulgarische Kniebeuge").performScrollTo().performClick()
+        shot("31-import-zeile")
+        tap("Andere Übung wählen")
+        rule.onNodeWithContentDescription("Suche").performTextInput("Ausfallschritte ohne")
+        rule.waitForIdle()
+        rule.onNodeWithText("Ausfallschritte ohne Gewicht").performClick()
+        tap("Plan speichern")
+        val plan = vm.data.standardPlan!!
+        assertEquals("4er Split Hammer", plan.name)
+        assertEquals("ausfallschritt_kg", plan.days[0].items[0].exerciseId)
+        assertEquals(3, vm.data.customExercises.size)
+        assertTrue(plan.days[2].items[5].superset)
+        shot("32-importierter-plan")
+
+        // Supersatz: Klappmesser und Beinheben wechseln sich ab, Pause erst nach dem zweiten.
+        rule.runOnUiThread {
+            vm.start(plan, plan.days[2], false, null)
+            vm.select(5)
+        }
+        shot("33-supersatz")
+        tap("Satz 1 fertig")
+        assertEquals(6, vm.running.session!!.current)
+        assertNull(vm.running.session!!.restEndsAt)
+        tap("Satz 1 fertig")
+        assertNotNull(vm.running.session!!.restEndsAt)
+        // Schon in der Pause steht die nächste Übung da.
+        assertEquals(5, vm.running.session!!.current)
+        shot("33b-supersatz-pause")
+        endRest()
+        assertEquals(5, vm.running.session!!.current)
+        repeat(4) { rule.runOnUiThread { vm.finishSet(SetState.FERTIG); vm.continueAfterRest() } }
+        assertTrue(vm.running.session!!.items[5].done && vm.running.session!!.items[6].done)
+        assertEquals(7, vm.running.session!!.current)
+    }
+
+    @Test
+    fun `Plan als Text importieren und Fehler zeigen`() {
+        rule.runOnUiThread { vm.planMenu = true }
+        shot("34-plaene")
+        tap("Plan importieren")
+        rule.onNodeWithContentDescription("Link oder Plan als Text").performTextInput("Hallo")
+        tap("Plan lesen")
+        rule.waitUntil(5_000) { vm.importError != null }
+        shot("35-import-eingabe")
+        rule.onNodeWithContentDescription("Link oder Plan als Text").performTextInput("\nZottman Superdings 3 x 8-12\nBankdrücken 4x6")
+        tap("Plan lesen")
+        rule.waitUntil(5_000) { vm.importDraft != null }
+        rule.onNodeWithText("Bei einer Übung bin ich unsicher. Tipp sie an und wähl die richtige.").assertIsDisplayed()
+        tap("Nur speichern")
+        tap("Plan speichern")
+        assertEquals("Hallo", vm.data.plans.last().days[0].name)
+        assertFalse(vm.data.standardPlan!!.id == vm.data.plans.last().id)
+        assertTrue(vm.planMenu)
+    }
+
+    @Test
+    fun `Fremde Trainings pruefen, uebernehmen und zuruecknehmen`() {
+        val today = LocalDate.now()
+        val names = listOf("Bankdrücken · Langhantel", "Kniebeugen · Langhantel", "Latzug · Kabelzug", "Zottman Superdings · Kurzhanteln")
+        val file = listOf(3L, 10L, 17L, 60L).joinToString("\n\n") { ago ->
+            "\"Ganzkörper · Tag 1 · Woche 1 · Plan\";\"${today.minusDays(ago)} 18:00 Uhr\";\"1 Std.\"\n" +
+                names.withIndex().joinToString("\n") { (i, n) -> "\"${i + 1}. $n · 8 Wdh\"\n#;KG;WDH\n1;60;8\n2;60;8\n3;0;8" }
+        }
+        val before = vm.data
+        rule.runOnUiThread { vm.open(Screen.Options) }
+        rule.onNodeWithText("Trainings übernehmen").performScrollTo().performClick()
+        rule.runOnUiThread { vm.readFile("Bankdrücken 3 x 8") }
+        rule.onNodeWithText("Das ist nicht die richtige Datei", substring = true).assertIsDisplayed()
+        shot("35a-trainings-datei")
+        rule.runOnUiThread { vm.readFile(file) }
+        rule.waitUntil(5_000) { vm.historyDraft != null }
+        rule.onNodeWithText("3 Einheiten übernehmen").assertIsDisplayed()
+        shot("36-trainings-uebernehmen")
+        tap("3 Monate")
+        rule.onNodeWithText("4 Einheiten übernehmen").assertIsDisplayed()
+        tapCard("Zottman Superdings")
+        shot("37-trainings-uebung")
+        tap("Nicht übernehmen")
+        tap("4 Einheiten übernehmen")
+        rule.waitForIdle()
+        assertEquals(4, vm.data.sessions.size - before.sessions.size)
+        assertEquals(before.customExercises, vm.data.customExercises)
+        assertEquals("bankdruecken", vm.data.sessions.last().exercises.first().exerciseId)
+        shot("38-trainings-uebernommen")
+        rule.runOnUiThread { vm.readFile(file) }
+        rule.waitUntil(5_000) { vm.historyDraft != null }
+        rule.onNodeWithText("Nichts zu übernehmen").assertIsDisplayed()
+        rule.runOnUiThread { vm.back() }
+        tap("Rückgängig")
+        rule.waitForIdle()
+        assertEquals(before.sessions, vm.data.sessions)
+    }
+
+    @Test
+    fun `Empfehlungen uebernehmen und im Training vorausgefuellt sehen`() {
+        load()
+        rule.runOnUiThread { vm.tab(Screen.Statistics) }
+        rule.onNodeWithText("Nächste Woche").performScrollTo()
+        shot("35b-naechste-woche")
+        tap("Nächste Woche")
+        rule.onNodeWithText("Empfehlungen in den Plan übernehmen").performScrollTo()
+        shot("36-empfehlungen")
+        tap("Empfehlungen in den Plan übernehmen")
+        val used = vm.data.standardPlan!!.days.flatMap { it.items }.filter { it.useTip }
+        assertTrue(used.isNotEmpty())
+        shot("37-uebernommen")
+        val plan = vm.data.standardPlan!!
+        val day = plan.days.first { d -> d.items.any { it.useTip } }
+        val index = day.items.indexOfFirst { it.useTip }
+        rule.runOnUiThread { vm.start(plan, day, false, null); vm.select(index) }
+        assertEquals(AppViewModel.ADOPTED, vm.running.session!!.items[index].sets[0].source)
+        shot("38-empfehlung-im-training")
+        rule.runOnUiThread { vm.finishSet(SetState.FERTIG); vm.finishSession() }
+        assertFalse(vm.data.standardPlan!!.days.first { it.id == day.id }.items[index].useTip)
+    }
+
+    @Test
+    fun `Uhr verbinden zeigt Verbrauch, Schritte und Quellen`() {
+        load()
+        rule.runOnUiThread { vm.tab(Screen.Body) }
+        shot("39-koerper-ohne-uhr")
+        FakeHealth.state = HealthState.VERBUNDEN
+        rule.runOnUiThread { vm.syncHealth(force = true) }
+        rule.waitUntil(5_000) { vm.data.days.isNotEmpty() }
+        rule.runOnUiThread { vm.message = null }
+        shot("40-koerper-mit-uhr")
+        rule.onNodeWithText("Uhr verbinden").assertDoesNotExist()
+        rule.onNodeWithText("Uhr, gerade eben").assertIsDisplayed()
+        rule.onNodeWithText("Puls im Schlaf").performScrollTo()
+        shot("40b-koerper-sport")
+        rule.onNodeWithText("Kraftwerte").performScrollTo()
+        shot("40c-koerper-unten")
+        tapCard("Verbrauch heute")
+        assertEquals(Screen.Energy, vm.screen)
+        shot("40d-verbrauch")
+        tap("7 Tage")
+        rule.onAllNodesWithContentDescription("kcal", substring = true)[2].performClick()
+        shot("40e-verbrauch-tag")
+        tap("Jahr")
+        shot("40f-verbrauch-jahr")
+        rule.runOnUiThread { vm.back() }
+        rule.onNodeWithText("Schritte", substring = true).performScrollTo().performClick()
+        assertEquals(Screen.Steps, vm.screen)
+        shot("40l-schritte")
+        rule.onNodeWithText("Schnitt je Wochentag").performScrollTo()
+        shot("40m-schritte-unten")
+        rule.runOnUiThread { vm.back(); vm.open(Screen.Sport) }
+        shot("40g-sport")
+        rule.onNodeWithText("Alle Einheiten").performScrollTo()
+        tap("Laufen")
+        rule.onNodeWithText("Lauf 6 km").performScrollTo().assertIsDisplayed()
+        shot("40h-sport-laufen")
+        rule.runOnUiThread { vm.back(); vm.open(Screen.BodyData) }
+        shot("40i-koerperdaten")
+        rule.onNodeWithText("Alle Messungen").performScrollTo()
+        shot("40j-koerperdaten-unten")
+        rule.runOnUiThread { vm.back(); vm.open(Screen.Options) }
+        rule.onNodeWithText("Zugriff").performScrollTo().assertIsDisplayed()
+        shot("40k-einstellungen-uhr")
+        rule.runOnUiThread { vm.back() }
+        val run = vm.data.sessions.first { it.id == "hc-lauf" }
+        rule.runOnUiThread { vm.open(Screen.SessionInfo(run.id)) }
+        shot("41-lauf-von-der-uhr")
+        rule.runOnUiThread { vm.back(); vm.open(Screen.SessionInfo("hc-kraft")) }
+        shot("41b-kraft-von-der-uhr")
+        rule.onNodeWithText("Krafttraining").assertIsDisplayed()
+        rule.runOnUiThread { vm.back(); vm.deleteSession(run.id); vm.syncHealth(force = true) }
+        rule.waitForIdle()
+        assertTrue(vm.data.sessions.none { it.id == run.id })
+    }
+}
+
+private object FakeHealth : HealthGateway {
+    var state = HealthState.KEIN_ZUGRIFF
+    var mayReadBody = true
+    var feed = HealthFeed()
+
+    override suspend fun state() = state
+
+    override suspend fun read(days: Long): HealthSnapshot {
+        val now = System.currentTimeMillis()
+        val today = LocalDate.now().toEpochDay()
+        val hour = 3_600_000L
+        return HealthSnapshot(
+            from = now - days * 24 * hour,
+            to = now,
+            days = (0 until days).map { DayStat(today - it, (6000 + it * 397 % 7000).toInt(), (if (it == 0L) 2150 else 2500 + it * 173 % 700).toInt(), 1830, (432 - it * 37 % 90).toInt(), (54 + it % 5).toInt(), 44.0 - it / 10) },
+            weights = listOf(BodyValue("gewicht", now - hour, 82.4, Source.WAAGE)),
+            fats = listOf(BodyValue("fett", now - hour, 17.8, Source.WAAGE)),
+            workouts = listOf(WatchWorkout("lauf", now - 5 * hour, now - 5 * hour + 1_980_000, true, Source.UHR, 6.0, 512, 148, 171), WatchWorkout("kraft", now - 26 * hour, now - 25 * hour, false, Source.UHR, null, 402, 122, 164, "Krafttraining")),
+            mayReadBody = mayReadBody,
+            feed = feed,
+        )
     }
 }

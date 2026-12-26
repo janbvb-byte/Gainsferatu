@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import de.gainsferatu.app.data.Exercise
 import de.gainsferatu.app.data.Muscle
@@ -63,7 +64,7 @@ private val backMuscles = setOf(
 )
 
 @Composable
-private fun BodyCanvas(exercise: Exercise, showBack: Boolean, view: Rect, modifier: Modifier) {
+private fun BodyCanvas(showBack: Boolean, view: Rect, modifier: Modifier, colorOf: (Muscle) -> Color) {
     Canvas(modifier) {
         val scale = minOf(size.width / view.width, size.height / view.height)
         clipRect {
@@ -73,12 +74,7 @@ private fun BodyCanvas(exercise: Exercise, showBack: Boolean, view: Rect, modifi
             }) {
                 drawOval(C.Muskel, Offset(42f, 2.5f), Size(16f, 21f))
                 (if (showBack) back else front).forEach { part ->
-                    val color = when (part.muscle) {
-                        null -> C.Muskel
-                        in exercise.primary -> C.Rot
-                        in exercise.secondary -> C.Lachs
-                        else -> C.Muskel
-                    }
+                    val color = part.muscle?.let(colorOf) ?: C.Muskel
                     drawPath(part.path, color)
                     withTransform({
                         translate(100f, 0f)
@@ -90,27 +86,46 @@ private fun BodyCanvas(exercise: Exercise, showBack: Boolean, view: Rect, modifi
     }
 }
 
+private fun roleColor(exercise: Exercise): (Muscle) -> Color = {
+    when (it) {
+        in exercise.primary -> C.Rot
+        in exercise.secondary -> C.Lachs
+        else -> C.Muskel
+    }
+}
+
+/** Vorder- oder Rückseite, jeder Muskel in eigener Farbe. */
 @Composable
-fun BodyView(exercise: Exercise, showBack: Boolean, modifier: Modifier = Modifier) {
+fun MuscleMap(showBack: Boolean, modifier: Modifier, colorOf: (Muscle) -> Color) =
+    BodyCanvas(showBack, Rect(14f, 0f, 86f, 208f), modifier.semantics { contentDescription = if (showBack) "Rückseite" else "Vorderseite" }, colorOf)
+
+@Composable
+fun BodyView(exercise: Exercise, showBack: Boolean, size: DpSize = DpSize(92.dp, 264.dp), modifier: Modifier = Modifier) {
     val label = (if (showBack) "Rückseite" else "Vorderseite") + ", Hauptmuskeln: " +
         exercise.primary.joinToString { it.label }
     BodyCanvas(
-        exercise, showBack, Rect(14f, 0f, 86f, 208f),
-        modifier.size(92.dp, 264.dp).semantics { contentDescription = label },
+        showBack, Rect(14f, 0f, 86f, 208f),
+        modifier.size(size).semantics { contentDescription = label },
+        roleColor(exercise),
     )
 }
 
 /** Symbol einer Übung: Ausschnitt der Körperansicht rund um den Hauptmuskel. */
 @Composable
-fun ExerciseThumb(exercise: Exercise, size: Dp = 44.dp, background: Color = C.Knopf) {
+fun ExerciseThumb(exercise: Exercise, size: Dp = 48.dp, background: Color = C.Bedien) {
     val main = exercise.primary.firstOrNull() ?: Muscle.BRUST
+    MuscleThumb(main, size, background, roleColor(exercise))
+}
+
+@Composable
+fun MuscleThumb(main: Muscle, size: Dp, background: Color = C.Bedien, colorOf: (Muscle) -> Color = { if (it == main) C.Rot else C.Muskel }) {
     val top = when (main) {
         Muscle.WADEN -> 136f
         Muscle.QUADRIZEPS, Muscle.BEINBEUGER, Muscle.GESAESS -> 88f
         Muscle.UNTERER_RUECKEN, Muscle.UNTERARM, Muscle.BAUCH, Muscle.SCHRAEGER_BAUCH -> 42f
         else -> 20f
     }
-    Box(Modifier.size(size).clip(RoundedCornerShape(8.dp)).background(background), Alignment.Center) {
-        BodyCanvas(exercise, main in backMuscles, Rect(14f, top, 86f, top + 72f), Modifier.size(size))
+    Box(Modifier.size(size).clip(RoundedCornerShape(size / 4)).background(background), Alignment.Center) {
+        BodyCanvas(main in backMuscles, Rect(14f, top, 86f, top + 72f), Modifier.size(size), colorOf)
     }
 }

@@ -1,14 +1,18 @@
 package de.gainsferatu.app.domain
 
+import de.gainsferatu.app.data.ActiveItem
 import de.gainsferatu.app.data.AppData
+import de.gainsferatu.app.data.Equipment
 import de.gainsferatu.app.data.Exercise
 import de.gainsferatu.app.data.LoggedExercise
 import de.gainsferatu.app.data.LoggedSet
 import de.gainsferatu.app.data.MuscleGroup
 import de.gainsferatu.app.data.Plan
+import de.gainsferatu.app.data.PlanItem
 import de.gainsferatu.app.data.Session
 import de.gainsferatu.app.data.SessionKind
 import de.gainsferatu.app.data.SetKind
+import de.gainsferatu.app.data.SetState
 import de.gainsferatu.app.data.Settings
 import java.time.DayOfWeek
 import java.time.Instant
@@ -28,6 +32,12 @@ data class MaxStep(val label: String, val kg: Double, val reps: Int, val restSec
 data class DeloadHint(val reasons: List<String>)
 
 object Rules {
+    /** Darüber sagt ein Satz nichts mehr über die Kraft aus. */
+    private const val MAX_REPS_FOR_1RM = 30
+
+    /** Bis hier ist die Schätzung genau genug, um danach schwer aufzulegen. */
+    private const val SAFE_REPS_FOR_1RM = 10
+
     fun date(ms: Long, zone: ZoneId = ZoneId.systemDefault()): LocalDate =
         Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()
 
@@ -37,24 +47,54 @@ object Rules {
 
     // ---- Geschätztes Maximum ----
 
-    /** Epley, nur für Sätze mit höchstens 10 Wiederholungen. Eine einzelne Wiederholung ist ihr eigenes Maximum. */
-    fun oneRepMax(set: LoggedSet): Double? = when {
-        set.failed || set.kg <= 0 || set.reps !in 1..10 -> null
-        set.reps == 1 -> set.kg
-        else -> set.kg * (1 + set.reps / 30.0)
+    /** Epley, für Sätze mit höchstens 30 Wiederholungen. Eine einzelne Wiederholung ist ihr eigenes Maximum. */
+    fun oneRepMax(set: LoggedSet): Double? = if (set.failed) null else oneRepMax(set.kg, set.reps)
+
+    fun oneRepMax(kg: Double, reps: Int): Double? = when {
+        kg <= 0 || reps !in 1..MAX_REPS_FOR_1RM -> null
+        reps == 1 -> kg
+        else -> kg * (1 + reps / 30.0)
     }
 
-    fun bestMax(log: LoggedExercise): Double? = log.sets.mapNotNull(::oneRepMax).maxOrNull()
+    /**
+     * Mehr Gewicht mit weniger Wiederholungen kann ein kleineres 1RM ergeben als letztes Mal. Dann die kleinste
+     * Wiederholungszahl, ab der es größer ist. Null, wenn der Vorschlag schon stärker ist oder die Zahl außerhalb des Bereichs liegt.
+     */
+    fun strongerFrom(kg: Double, reps: Int, repMax: Int, before: Double): Int? {
+        val now = oneRepMax(kg, reps) ?: return null
+        if (now >= before) return null
+        return (reps + 1..minOf(repMax, MAX_REPS_FOR_1RM)).firstOrNull { oneRepMax(kg, it)!! > before }
+    }
+
+    fun bestMax(log: LoggedExercise, maxReps: Int = MAX_REPS_FOR_1RM): Double? =
+        log.sets.filter { (it.kind == SetKind.ARBEIT || it.kind == SetKind.VERSUCH) && it.reps <= maxReps }.mapNotNull(::oneRepMax).maxOrNull()
 
     /** Höchstes tatsächlich bewegtes Gewicht für eine Wiederholung. */
     fun testedMax(past: List<Past>): Double? =
-        past.flatMap { it.log.sets }.filter { it.reps == 1 && !it.failed && it.kg > 0 && it.kind != SetKind.AUFWAERMEN }
+        past.flatMap { it.log.sets }.filter { it.reps == 1 && !it.failed && it.kg > 0 && (it.kind == SetKind.ARBEIT || it.kind == SetKind.VERSUCH) }
             .maxOfOrNull { it.kg }
 
     /** Aktuelles Maximum: bester Wert der letzten 6 Wochen, sonst der zuletzt erreichte. */
     fun currentMax(past: List<Past>, now: Long): Double? {
         val recent = past.filter { now - it.session.startedAt < 42L * DAY_MS }.mapNotNull { bestMax(it.log) }.maxOrNull()
         return recent ?: past.firstNotNullOfOrNull { bestMax(it.log) }
+    }
+
+    /** Maximum als Grundlage für einen Max-Versuch. Viele Wiederholungen schätzen zu hoch, sie zählen nur ohne schwerere Sätze. */
+    fun maxForAttempt(past: List<Past>, now: Long): Double? =
+        currentMax(past.filter { bestMax(it.log, SAFE_REPS_FOR_1RM) != null }.map { p -> p.copy(log = p.log.copy(sets = p.log.sets.filter { it.reps <= SAFE_REPS_FOR_1RM })) }, now)
+            ?: currentMax(past, now)
+
+    /** Wahr beim ersten Satz von heute, der stärker ist als alles vom letzten Mal. Ohne Gewicht zählen die Wiederholungen. */
+    fun beatsLast(item: ActiveItem, setIndex: Int, past: List<Past>, timed: Boolean): Boolean {
+        val set = item.sets[setIndex]
+        if (set.kind != SetKind.ARBEIT || set.state != SetState.FERTIG) return false
+        val byReps = set.kg <= 0
+        fun value(kg: Double, reps: Int): Double? = if (byReps) reps.toDouble().takeIf { kg <= 0 } else if (timed) null else oneRepMax(kg, reps)
+        val last = past.firstOrNull()?.log?.workSets?.mapNotNull { value(it.kg, it.reps) }?.maxOrNull() ?: return false
+        val before = item.sets.take(setIndex).filter { it.kind == SetKind.ARBEIT && it.state == SetState.FERTIG }.mapNotNull { value(it.kg, it.reps) }.maxOrNull() ?: 0.0
+        val now = value(set.kg, set.reps) ?: return false
+        return now > last + 0.05 && before <= last + 0.05
     }
 
     // ---- Verlauf ----
@@ -66,6 +106,12 @@ object Rules {
             .flatMap { s -> s.exercises.asSequence().filter { it.exerciseId == exerciseId && it.sets.isNotEmpty() }.map { Past(s, it) } }
             .sortedByDescending { it.session.startedAt }
             .toList()
+
+    /** Notiz aus der letzten Einheit, in der die Übung vorkam. */
+    fun lastNote(data: AppData, exerciseId: String): String =
+        data.sessions.filter { !it.skipped }.sortedByDescending { it.startedAt }
+            .firstNotNullOfOrNull { s -> s.exercises.filter { it.exerciseId == exerciseId }.takeIf { it.isNotEmpty() } }
+            ?.firstOrNull { it.note.isNotEmpty() }?.note.orEmpty()
 
     /** Nur normale Einheiten: Deload und Max-Versuche verfälschen den Vergleich. */
     fun normalPast(data: AppData, exerciseId: String): List<Past> =
@@ -100,10 +146,10 @@ object Rules {
             }
             sets.all { it.reps >= repMax } && sets.all { it.rpe <= 9 } ->
                 if (unweighted) {
-                    Suggestion(0.0, last.reps + oneMore, "Letztes Mal alle $repMax geschafft!")
+                    Suggestion(0.0, last.reps + oneMore, "Zuletzt alle $repMax geschafft!")
                 } else {
                     val step = if (exercise.lowerBody) settings.incLower else settings.incUpper
-                    Suggestion(last.kg + step, repMin, "Letztes Mal alle $repMax!")
+                    Suggestion(last.kg + step, repMin, "Zuletzt alle $repMax!")
                 }
             sets.all { it.reps >= repMax } -> Suggestion(last.kg, last.reps, "Letztes Mal am Limit. Erst festigen.")
             else -> {
@@ -116,6 +162,11 @@ object Rules {
             }
         }
     }
+
+    /** Pause aus den Einstellungen: Grundübungen brauchen meist länger. */
+    fun defaultRest(exercise: Exercise, settings: Settings): Int = if (exercise.main) settings.restMain else settings.restIsolation
+
+    fun rest(item: PlanItem, exercise: Exercise, settings: Settings): Int = if (item.ownRest) item.restSec else defaultRest(exercise, settings)
 
     // ---- Deload ----
 
@@ -160,7 +211,7 @@ object Rules {
             val before = bestMax(logs[1]) ?: return@count false
             newest <= before * 0.97
         }
-        if (falling >= 2) reasons += "Dein Maximum fällt bei $falling Hauptübungen."
+        if (falling >= 2) reasons += "Dein 1RM fällt bei $falling Hauptübungen."
 
         val harder = histories.values.mapNotNull { logs ->
             if (logs.size < 2) return@mapNotNull null
@@ -180,6 +231,18 @@ object Rules {
         if (recovery.size == 2 && recovery.all { it <= 2 }) reasons += "Du bist zweimal schlecht erholt gestartet."
 
         return if (reasons.size >= 2) DeloadHint(reasons) else null
+    }
+
+    // ---- Aufwärmen ----
+
+    /** Drei leichtere Sätze vor dem Arbeitsgewicht. Stufen, die gerundet zusammenfallen oder zu schwer wären, entfallen. */
+    fun warmup(exercise: Exercise, kg: Double, settings: Settings): List<Pair<Double, Int>> {
+        val step = settings.roundTo.takeIf { it > 0 } ?: 0.5
+        val lowest = if (exercise.equipment == Equipment.LANGHANTEL) BAR_KG else step
+        return listOf(50 to 5, 70 to 3, 85 to 2)
+            .map { (pct, reps) -> round(kg * pct / 100.0, step).coerceAtLeast(lowest) to reps }
+            .filter { it.first < kg }
+            .distinctBy { it.first }
     }
 
     // ---- Max-Versuch ----
@@ -209,7 +272,8 @@ object Rules {
         val body = data.bodyKg ?: return null
         val sets = exercises.flatMap { e -> e.sets.map { e.exerciseId to it } }
         if (sets.isEmpty()) return 0
-        val met = if (sets.map { it.second.rpe }.average() >= 9) {
+        val rated = sets.filter { it.second.kind != SetKind.AUFWAERMEN }
+        val met = if (rated.isNotEmpty() && rated.map { it.second.rpe }.average() >= 9) {
             6.0
         } else {
             sets.map { (id, _) -> if (data.exercise(id).heavyLegs) 5.0 else 3.5 }.average()
@@ -225,24 +289,17 @@ object Rules {
 
     // ---- Wochenstatistik ----
 
-    data class GroupStat(val group: MuscleGroup, val sets: Int, val volume: Double)
-
     fun weekSessions(data: AppData, monday: LocalDate): List<Session> =
         data.sessions.filter { monday(date(it.startedAt)) == monday }.sortedByDescending { it.startedAt }
 
-    /** Zählt jeden Arbeitssatz beim Hauptmuskel. */
-    fun groupStats(data: AppData, sessions: List<Session>): List<GroupStat> {
-        val sets = mutableMapOf<MuscleGroup, Int>()
-        val volume = mutableMapOf<MuscleGroup, Double>()
-        sessions.filter { !it.skipped }.flatMap { it.exercises }.forEach { e ->
-            val done = e.sets.filter { it.kind != SetKind.AUFWAERMEN && !it.failed }
-            data.exercise(e.exerciseId).primary.map { it.group }.distinct().forEach { g ->
-                sets.merge(g, done.size, Int::plus)
-                volume.merge(g, done.sumOf { it.kg * it.reps }, Double::plus)
-            }
-        }
-        return MuscleGroup.entries.map { GroupStat(it, sets[it] ?: 0, volume[it] ?: 0.0) }
+    /** Ein Satz zählt ganz, wenn ein Hauptmuskel zur Gruppe gehört, und halb, wenn nur ein Helfer dazugehört. */
+    fun groupShare(exercise: Exercise, group: MuscleGroup): Double = when {
+        exercise.primary.any { it.group == group } -> 1.0
+        exercise.secondary.any { it.group == group } -> 0.5
+        else -> 0.0
     }
 
+    /** Leere Langhantel. */
+    private const val BAR_KG = 20.0
     const val DAY_MS = 86_400_000L
 }

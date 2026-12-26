@@ -38,7 +38,7 @@ private fun niceStep(range: Double): Double {
 
 /** Verlaufslinie mit wenigen Hilfslinien. Deload-Einheiten sind blau markiert. */
 @Composable
-fun LineChart(points: List<Point>, unit: String, height: Dp = 170.dp) {
+fun LineChart(points: List<Point>, unit: String, height: Dp = 180.dp, label: Boolean = true) {
     if (points.isEmpty()) return
     val measurer = rememberTextMeasurer()
     val low = points.minOf { it.value }
@@ -52,37 +52,38 @@ fun LineChart(points: List<Point>, unit: String, height: Dp = 170.dp) {
     val description = "Verlauf von ${oneDigit(points.first().value)} auf ${oneDigit(points.last().value)} $unit"
     Column {
         Canvas(Modifier.fillMaxWidth().height(height).semantics { contentDescription = description }) {
-            val left = 56.dp.toPx()
+            val left = 58.dp.toPx()
             val right = size.width - 8.dp.toPx()
             val y0 = 26.dp.toPx()
-            val y1 = size.height - 4.dp.toPx()
+            val y1 = size.height - 12.dp.toPx()
             val span = (top - bottom).takeIf { it > 0 } ?: 1.0
             fun x(at: Long) = if (to == from) right else left + (right - left) * ((at - from).toFloat() / (to - from))
             fun y(v: Double) = (y1 - (v - bottom) / span * (y1 - y0)).toFloat()
             lines.forEach { v ->
-                drawLine(C.Linie, Offset(0f, y(v)), Offset(size.width, y(v)), 1.dp.toPx())
-                val label = measurer.measure("${oneDigit(v)} $unit", TextStyle(C.Leise, 13.sp, fontFamily = Barlow))
-                drawText(label, topLeft = Offset(0f, y(v) - label.size.height))
+                drawLine(C.Bedien, Offset(left, y(v)), Offset(size.width, y(v)), 1.dp.toPx())
+                val line = measurer.measure("${oneDigit(v)} $unit", TextStyle(C.Leise, 13.sp, fontFamily = Barlow))
+                drawText(line, topLeft = Offset(0f, y(v) - line.size.height / 2))
             }
             val path = Path()
             points.forEachIndexed { i, p -> if (i == 0) path.moveTo(x(p.at), y(p.value)) else path.lineTo(x(p.at), y(p.value)) }
             drawPath(path, C.Lachs, style = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
             points.filter { it.deload }.forEach { p ->
-                drawCircle(C.Nacht, 6.dp.toPx(), Offset(x(p.at), y(p.value)))
+                drawCircle(C.Karte, 6.dp.toPx(), Offset(x(p.at), y(p.value)))
                 drawCircle(C.Blau, 4.dp.toPx(), Offset(x(p.at), y(p.value)))
             }
             val last = points.last()
             val end = Offset(x(last.at), y(last.value))
-            drawCircle(C.Nacht, 6.dp.toPx(), end)
+            drawCircle(C.Karte, 6.dp.toPx(), end)
             drawCircle(if (last.deload) C.Blau else C.Lachs, 4.dp.toPx(), end)
-            val label = measurer.measure(
+            if (!label) return@Canvas
+            val text = measurer.measure(
                 "${oneDigit(last.value)} $unit",
                 TextStyle(C.Text, 14.sp, FontWeight.SemiBold, fontFamily = Barlow),
             )
-            drawText(label, topLeft = Offset(size.width - label.size.width, (end.y - label.size.height - 6.dp.toPx()).coerceAtLeast(0f)))
+            drawText(text, topLeft = Offset(size.width - text.size.width, (end.y - text.size.height - 6.dp.toPx()).coerceAtLeast(0f)))
         }
         Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
-            if (to != from) T(dayText(from), Modifier.padding(start = 56.dp), 13.sp, C.Leise)
+            if (to != from) T(dayText(from), Modifier.padding(start = 58.dp), 13.sp, C.Leise)
             Spacer(Modifier.weight(1f))
             T(dayText(to), size = 13.sp, color = C.Leise)
         }
