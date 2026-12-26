@@ -90,6 +90,7 @@ class AppFlowTest {
         override fun before() {
             // Kein Test spricht mit dem echten Health Connect oder dem Internet.
             AppViewModel.healthGateway = { FakeHealth }
+            AppViewModel.watchGateway = { FakeWatch() }
             FloatingTimer.explained(RuntimeEnvironment.getApplication())
             FakeHealth.state = HealthState.KEIN_ZUGRIFF
             FakeHealth.mayReadBody = true
@@ -1407,7 +1408,7 @@ class AppFlowTest {
     }
 }
 
-private object FakeHealth : HealthGateway {
+internal object FakeHealth : HealthGateway {
     var state = HealthState.KEIN_ZUGRIFF
     var mayReadBody = true
     var feed = HealthFeed()

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="android_wear_capabilities" translatable="false">
+        <item>gainsferatu_uhr</item>
+    </string-array>
+    <!-- Seitliches Wischen verlässt das Training nicht aus Versehen. Heraus geht es mit der Taste der Uhr. -->
+    <style name="Theme.Uhr" parent="android:Theme.DeviceDefault">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowSwipeToDismiss">false</item>
+    </style>
+</resources>

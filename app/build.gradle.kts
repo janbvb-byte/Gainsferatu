@@ -13,8 +13,10 @@ android {
         applicationId = "de.gainsferatu.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 16
-        versionName = "0.11.0"
+        // Immer 1000 höher als bei :wear. Beide Apps heißen für Android gleich, und eine niedrigere Nummer lehnt es ab:
+        // So kann die Uhr-APK am Handy nicht mehr aus Versehen diese App ersetzen.
+        versionCode = 1018
+        versionName = "0.12.1"
     }
 
     signingConfigs {
@@ -50,6 +52,9 @@ android {
         buildConfig = true
     }
 
+    // Austauschformat mit der Uhr, dieselbe Quelle wie in :wear.
+    sourceSets["main"].kotlin.srcDir("../link/src")
+
     testOptions {
         unitTests.isIncludeAndroidResources = true
         unitTests.all {
@@ -79,6 +84,9 @@ dependencies {
     implementation(libs.compose.material3)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.health.connect)
+    implementation(libs.play.services.wearable)
+    implementation(libs.wear.remote.interactions)
+    implementation(libs.guava)
 
     testImplementation(platform(libs.compose.bom))
     testImplementation(libs.junit)

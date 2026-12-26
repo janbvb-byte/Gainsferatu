@@ -19,6 +19,18 @@ E-Mail-Knopf samt Adresse (`Sharing.kt`) heraus. Außerdem ist dann `USE_EXACT_A
 Ob Alpha Progression seine Planseite geändert hat, prüft
 `ALPHA_LINK=<Link> ./gradlew testDebugUnitTest --tests '*AlphaProgressionTest'`.
 
+## Uhr-App
+
+`wear/` ist die App für Wear OS (Galaxy Watch 6). Sie hat denselben Paketnamen und Schlüssel wie die Handy-App, sonst
+lässt Android die beiden nicht miteinander reden. Beide Versionen gehören zusammen, bei Änderungen beide installieren.
+Der `versionCode` der Handy-App muss immer höher sein als der der Uhr-App, sonst ersetzt die Uhr-APK am Handy die Handy-App.
+
+- `link/`: Austauschformat, in beiden Apps eingebunden
+- Das Handy führt das Training. `WatchLink.kt` schickt nach jeder Änderung den ganzen Stand, die Uhr schickt nur Befehle.
+- Start am Handy öffnet die Uhr-App über `RemoteActivityHelper`. Klappt das nicht, meldet sich die Uhr nach sechs Sekunden.
+- `./gradlew :wear:assembleRelease` baut `wear/build/outputs/apk/release/wear-release.apk`, installiert wird per
+  WLAN-Debugging: `adb install wear-release.apk`
+
 ## Aufbau
 
 - `data/`: Datenmodell, Übungskatalog, Speichern als JSON, Umzugsdatei

@@ -1,6 +1,8 @@
 package de.gainsferatu.app
 
 import android.app.Application
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -64,6 +66,7 @@ import de.gainsferatu.app.domain.RawName
 import de.gainsferatu.app.domain.Rules
 import de.gainsferatu.app.domain.Spoken
 import de.gainsferatu.app.domain.TrainingStats
+import de.gainsferatu.app.domain.WatchView
 import de.gainsferatu.app.domain.WeekAdvice
 import de.gainsferatu.app.health.HealthConnect
 import de.gainsferatu.app.health.HealthGateway
@@ -72,6 +75,10 @@ import de.gainsferatu.app.ui.LibraryMode
 import de.gainsferatu.app.ui.Screen
 import de.gainsferatu.app.ui.oneDigit
 import de.gainsferatu.app.ui.setText
+import de.gainsferatu.link.WatchAction
+import de.gainsferatu.link.WatchCommand
+import de.gainsferatu.link.WatchMessage
+import de.gainsferatu.link.WatchTraining
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -118,7 +125,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Plan, der gerade bearbeitet wird. */
     var draft by mutableStateOf<Plan?>(null)
 
+    private val watch = watchGateway(app)
+    private var toWatch = false
+    private var onWatch: WatchTraining? = null
+    private var watchKnows = false
+
     init {
+        Owner.take(this)
         val loaded = store.loadData()
         data = loaded ?: StarterPlans.create().let { AppData(plans = it, standardPlanId = it.first().id) }
         running = store.loadRunning()
@@ -129,9 +142,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (running.session != null) backStack += Screen.Workout
         if (running.hiit != null) backStack += Screen.Cardio
+        tellWatch()
     }
 
-    override fun onCleared() = store.flush()
+    override fun onCleared() {
+        store.flush()
+        Owner.release(this)
+    }
 
     fun flush() = store.flush()
 
@@ -221,6 +238,54 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun storeRunning(value: Running) {
         running = value
         store.saveRunning(value)
+        tellWatch()
+    }
+
+    // ---- Uhr ----
+
+    /** Mehrere Änderungen hintereinander ergeben eine Nachricht. */
+    private fun tellWatch() {
+        if (toWatch) return
+        toWatch = true
+        Handler(Looper.getMainLooper()).post {
+            toWatch = false
+            val training = running.session?.let { WatchView.of(data, it) }
+            if (watchKnows && training == onWatch) return@post
+            watchKnows = true
+            onWatch = training
+            watch.send(WatchMessage(training, now()))
+        }
+    }
+
+    /** Eingabe von der Uhr. Was nicht mehr zum aktuellen Stand passt, gilt nicht, die Uhr bekommt dann den richtigen. */
+    fun fromWatch(command: WatchCommand) {
+        watchKnows = false
+        tellWatch()
+        val s = running.session ?: return
+        if (s.id != command.session) return
+        val index = s.items.indexOfFirst { it.id == command.item }
+        when (command.action) {
+            WatchAction.FERTIG -> {
+                if (index < 0 || s.items[index].openIndex != command.set) return
+                if (index != s.current) select(index)
+                // Beim Wechseln wird ein zum Ändern geöffneter Satz gesichert, dann ist ein anderer dran.
+                if (running.session?.items?.get(index)?.openIndex != command.set) return
+                editFromWatch(index, command)
+                finishSet(SetState.FERTIG)
+            }
+            WatchAction.AENDERN -> if (index >= 0 && s.items[index].openIndex == command.set) editFromWatch(index, command)
+            WatchAction.UEBUNG -> if (index >= 0) select(index)
+            WatchAction.PAUSE_AENDERN -> changeRest(command.seconds)
+            WatchAction.PAUSE_BEENDEN -> if (s.restEndsAt != null) continueAfterRest()
+            WatchAction.ABSCHLIESSEN -> if (s.items.all { it.done }) finishSession()
+            WatchAction.STAND -> Unit
+        }
+    }
+
+    private fun editFromWatch(index: Int, command: WatchCommand) = editSet(index, command.set) {
+        val kg = command.kg.coerceIn(0.0, 999.0)
+        val reps = command.reps.coerceIn(1, 999)
+        if (it.kg == kg && it.reps == reps) it else it.copy(kg = kg, reps = reps, source = if (it.kind == SetKind.ARBEIT) "Angepasst" else it.source)
     }
 
     private fun session(change: (ActiveSession) -> ActiveSession) {
@@ -438,6 +503,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         )
         consider()
         openWorkout()
+        watch.open()
     }
 
     fun skipDay(plan: Plan, day: PlanDay) {
@@ -1303,6 +1369,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         /** Nur für Tests austauschbar. */
         var healthGateway: (Application) -> HealthGateway = { HealthConnect(it) }
         var download: (String) -> String = AlphaProgression::download
+        var watchGateway: (Application) -> WatchGateway = { WearGateway(it) }
 
         const val WARMUP_REST = 60
         private val REST_RANGE = 15..600
