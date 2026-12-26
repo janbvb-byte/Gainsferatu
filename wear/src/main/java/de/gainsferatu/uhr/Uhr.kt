@@ -404,9 +404,8 @@ private fun BoxScope.NoTraining() {
     T("Starte es am Handy,\ndann geht es hier weiter.", top.offset(y = 150.dp), 14f, F.Leise, lines = 2)
 }
 
-/** Das Symbol hat viel Rand, deshalb größer gezeichnet, als es wirkt. */
 @Composable
-private fun Figure(modifier: Modifier) = Image(painterResource(R.drawable.ic_graf_vordergrund), null, modifier.size(96.dp))
+private fun Figure(modifier: Modifier) = Image(painterResource(R.drawable.ic_graf_figur), null, modifier.size(96.dp).padding(horizontal = 8.dp))
 
 @Composable
 private fun BoxScope.Unreachable() = Column(

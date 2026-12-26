@@ -1,6 +1,7 @@
 package de.gainsferatu.app.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
@@ -58,6 +59,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -80,6 +82,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import de.gainsferatu.app.R
 import kotlinx.coroutines.delay
 
 // ---- Text ----
@@ -506,33 +509,9 @@ fun Page(
 
 // ---- Der Graf ----
 
-private val armPath = PathParser().parsePathString(GrafPfade.ARM).toPath()
-private val fistPath = PathParser().parsePathString(GrafPfade.FAUST).toPath()
-private val barPath = PathParser().parsePathString(GrafPfade.HANTEL).toPath()
-private val bodyPaths: List<Path> = GrafPfade.KOERPER.map { PathParser().parsePathString(it).toPath() }
-
+/** Der Graf schaut nach rechts, zur Sprechblase. */
 @Composable
-fun Graf(width: Dp = 68.dp, color: Color = Color.White) = Canvas(Modifier.size(width, width * 470f / 546f)) {
-    val k = size.width / 546f
-    withTransform({
-        scale(k, k, Offset.Zero)
-        translate(-4f, 0f)
-        // Der Graf schaut zur Sprechblase.
-        translate(512f, 0f)
-        scale(-1f, 1f, Offset.Zero)
-        clipRect(-60f, 0f, 560f, 470f)
-    }) {
-        withTransform({
-            translate(512f, 0f)
-            scale(-1f, 1f, Offset.Zero)
-        }) {
-            drawPath(armPath, color)
-            drawPath(fistPath, color)
-            withTransform({ rotate(8f, Offset(456f, 76f)) }) { drawPath(barPath, color) }
-        }
-        bodyPaths.forEach { drawPath(it, color) }
-    }
-}
+fun Graf(width: Dp = 68.dp) = Image(painterResource(R.drawable.ic_graf_figur), null, Modifier.size(width, width * 680f / 828f))
 
 /** Tipp vom Grafen in der Sprechblase. */
 @Composable

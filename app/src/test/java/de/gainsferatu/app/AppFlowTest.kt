@@ -57,6 +57,7 @@ import de.gainsferatu.app.domain.HealthFeed
 import de.gainsferatu.app.domain.HealthSnapshot
 import de.gainsferatu.app.domain.StepSource
 import de.gainsferatu.app.domain.Rules
+import de.gainsferatu.app.domain.TrainingStats
 import de.gainsferatu.app.domain.WatchWorkout
 import de.gainsferatu.app.health.HealthGateway
 import de.gainsferatu.app.health.HealthState
@@ -619,7 +620,9 @@ class AppFlowTest {
     }
 
     private fun statTour(prefix: String) {
-        listOf("Muskeln", "Bankdrücken", "Bestwerte", "Ordnen").forEachIndexed { i, text ->
+        // Welche Übungen eine Karte bekommen, hängt vom Wochentag ab, an dem der Test läuft.
+        val exercise = TrainingStats.cards(vm.data, LocalDate.now()).first { it.kind == CardKind.UEBUNG }.ref
+        listOf("Muskeln", vm.data.exercise(exercise).name, "Bestwerte", "Ordnen").forEachIndexed { i, text ->
             rule.onAllNodesWithText(text).onFirst().performScrollTo()
             shot("$prefix-$i-uebersicht")
         }
