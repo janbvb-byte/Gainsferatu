@@ -22,7 +22,8 @@ Ob Alpha Progression seine Planseite geändert hat, prüft
 ## Uhr-App
 
 `wear/` ist die App für Wear OS (Galaxy Watch 6). Sie hat denselben Paketnamen und Schlüssel wie die Handy-App, sonst
-lässt Android die beiden nicht miteinander reden. Beide Versionen gehören zusammen, bei Änderungen beide installieren.
+lässt Android die beiden nicht miteinander reden. Beide werden zusammen veröffentlicht, eine ältere Uhr-App muss aber
+mit einer neuen Handy-App weiterlaufen: Das Austauschformat wird nur ergänzt, `WatchLinkTest` prüft es gegen 0.12.2.
 Der `versionCode` der Handy-App muss immer höher sein als der der Uhr-App, sonst ersetzt die Uhr-APK am Handy die Handy-App.
 
 - `link/`: Austauschformat, in beiden Apps eingebunden
@@ -37,12 +38,14 @@ Der `versionCode` der Handy-App muss immer höher sein als der der Uhr-App, sons
 - `domain/Rules.kt`: Rechenregeln für Vorschläge, Maximum, Deload, Kalorien
 - `domain/PlanImport.kt`, `AlphaProgression.kt`, `ExerciseMatcher.kt`: Pläne aus Text, CSV und Alpha Progression lesen
 - `domain/AlphaHistory.kt`, `HistoryImport.kt`: bisherige Trainings aus der Workouts-Datei von Alpha Progression übernehmen
+- `domain/NextTime.kt`: Tipps fürs nächste Mal aus den Antworten nach dem Training
 - `domain/WeekAdvice.kt`: Empfehlungen für die nächste Woche
 - `health/`, `domain/HealthMerge.kt`: Daten der Uhr aus Health Connect lesen und zusammenführen
 - `domain/TrainingStats.kt`, `CycleStats.kt`: Verläufe, Muskelsätze, Bestwerte, Karten und Zyklen für die Seite Statistik
 - `domain/BodyStats.kt`: Verbrauch aufteilen, Gewichtstrend, Wochenziele und Schlaf für die Seite Körper
 - `ui/`: Bildschirme in Jetpack Compose
 - `RestAlarm.kt`: Pausenwecker über den AlarmManager
+- `Sounds.kt`: Töne aus `res/raw`, je Anlass zufällig einer (`wecker_*` am Pausenende, `lob_*` bei einer Steigerung)
 - `FloatingTimer.kt`: Restzeit über anderen Apps, braucht die Erlaubnis „Über anderen Apps einblenden“
 - `AppViewModel.kt`: Zustand und Abläufe
 

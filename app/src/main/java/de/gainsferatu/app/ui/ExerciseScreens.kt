@@ -38,7 +38,9 @@ import androidx.compose.ui.unit.sp
 import de.gainsferatu.app.AppViewModel
 import de.gainsferatu.app.data.Equipment
 import de.gainsferatu.app.data.Exercise
+import de.gainsferatu.app.data.Load
 import de.gainsferatu.app.data.Muscle
+import de.gainsferatu.app.data.load
 import de.gainsferatu.app.data.MuscleGroup
 import de.gainsferatu.app.data.RepMax
 import de.gainsferatu.app.data.SetKind
@@ -300,6 +302,13 @@ fun ExerciseEditScreen(vm: AppViewModel, id: String?) {
         MusclePick(e.secondary) { e = e.copy(secondary = it - e.primary.toSet()) }
         Heading("Gezählt wird in")
         Segmented(listOf("Wiederholungen", "Sekunden"), if (e.timed) 1 else 0) { e = e.copy(timed = it == 1) }
+        if (!e.timed) {
+            Heading("Du trägst das Gewicht ein")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Load.entries.forEach { l -> Chip(l.label, e.load == l) { e = e.copy(ownLoad = l) } }
+            }
+            T("Danach rechnet die App das bewegte Gewicht aus.", size = 15.sp, color = C.Leise)
+        }
         Field("Notiz zur Ausführung", e.steps.joinToString(" ")) { text -> e = e.copy(steps = if (text.isEmpty()) emptyList() else listOf(text)) }
     }
 }

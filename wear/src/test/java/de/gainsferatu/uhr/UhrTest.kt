@@ -24,6 +24,7 @@ import de.gainsferatu.link.WatchExercise
 import de.gainsferatu.link.WatchMessage
 import de.gainsferatu.link.WatchSet
 import de.gainsferatu.link.WatchTraining
+import de.gainsferatu.link.WatchWarmup
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -210,6 +211,27 @@ class UhrTest {
         assertEquals(1, notifications.size())
         Wecker.ring(app, 2)
         assertEquals(2, notifications.size())
+    }
+
+    @Test
+    fun `Aufwaermen auf der Uhr`() {
+        rule.mainClock.autoAdvance = false
+        show(training(done = 0).copy(warmup = WatchWarmup(false, 10, "Rudermaschine")))
+        rule.mainClock.advanceTimeBy(100)
+        shot("13-aufwaermen-frage")
+        rule.onNodeWithContentDescription("Aufwärmen starten").performClick()
+        assertEquals(WatchCommand(WatchAction.AUFWAERMEN, "s1", seconds = 600), sent.last())
+        show(training(done = 0, rest = 80).copy(warmup = WatchWarmup(true, 10, "Rudermaschine")))
+        rule.mainClock.advanceTimeBy(100)
+        shot("14-aufwaermen")
+        rule.onNodeWithContentDescription("Aufwärmen beenden").performClick()
+        assertEquals(WatchAction.PAUSE_BEENDEN, sent.last().action)
+    }
+
+    @Test
+    fun `Einheiten je Hantel und Seite passen`() {
+        show(training(name = "Bulgarische Kniebeuge").let { t -> t.copy(set = t.set!!.copy(kgUnit = "kg je Hantel", repUnit = "Wdh. je Seite", label = "Drop 1")) })
+        shot("15-einheiten")
     }
 
     @Test

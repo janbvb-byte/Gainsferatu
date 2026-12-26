@@ -14,6 +14,7 @@ import de.gainsferatu.app.data.SessionKind
 import de.gainsferatu.app.data.SetKind
 import de.gainsferatu.app.data.StatCard
 import de.gainsferatu.app.data.StatSpan
+import de.gainsferatu.app.data.load
 import java.time.LocalDate
 
 /** Eine Woche oder ein Monat. [end] gehört nicht mehr dazu. */
@@ -44,6 +45,12 @@ object TrainingStats {
     private const val MAX_WEEKS_STILL = 3
 
     fun counts(set: LoggedSet) = set.kind != SetKind.AUFWAERMEN && !set.failed
+
+    /** Bewegtes Gewicht: beide Hanteln und beide Seiten. Sekunden sind keine Wiederholungen, Körpergewicht bleibt außen vor. */
+    fun moved(exercise: Exercise, log: LoggedExercise): Double =
+        if (exercise.timed) 0.0 else log.sets.filter(::counts).sumOf { it.kg * it.reps } * exercise.load.times
+
+    fun moved(data: AppData, session: Session): Double = session.exercises.sumOf { moved(data.exercise(it.exerciseId), it) }
 
     /** Krafteinheiten mit mindestens einem gewerteten Satz, die älteste zuerst. */
     fun sessions(data: AppData): List<Session> =
@@ -112,15 +119,14 @@ object TrainingStats {
         else -> true
     }
 
-    private fun value(log: LoggedExercise, metric: Metric): Double? {
+    private fun value(exercise: Exercise, log: LoggedExercise, metric: Metric): Double? {
         val sets = log.sets.filter(::counts)
-        // Zusatzsätze zählen zum Umfang, aber nicht für Bestwerte.
-        val best = sets.filter { it.kind != SetKind.ZUSATZ }
+        val best = sets.filter { !it.kind.extra }
         return when (metric) {
             Metric.EINS_RM -> Rules.bestMax(log)
             Metric.ZEHN_RM -> Rules.bestMax(log)?.let(RepMax.ZEHN::of)
             Metric.GEWICHT -> best.maxOfOrNull { it.kg }?.takeIf { it > 0 }
-            Metric.VOLUMEN -> sets.sumOf { it.kg * it.reps }.takeIf { it > 0 }
+            Metric.VOLUMEN -> moved(exercise, log).takeIf { it > 0 }
             Metric.SAETZE -> sets.size.toDouble().takeIf { it > 0 }
             Metric.WIEDERHOLUNGEN -> best.maxOfOrNull { it.reps }?.toDouble()
             Metric.RPE -> sets.filter { it.kind == SetKind.ARBEIT }.takeIf { it.isNotEmpty() }?.map { it.rpe }?.average()
@@ -132,11 +138,11 @@ object TrainingStats {
     fun exercise(data: AppData, id: String, metric: Metric, span: StatSpan, today: LocalDate): List<SlotValue> {
         val past = Rules.past(data, id)
         if (metric == Metric.SAETZE) {
-            return perWeek(data, span, today) { week -> past.filter { Rules.date(it.session.startedAt) in week }.sumOf { value(it.log, metric) ?: 0.0 } }
+            return perWeek(data, span, today) { week -> past.filter { Rules.date(it.session.startedAt) in week }.sumOf { value(data.exercise(id), it.log, metric) ?: 0.0 } }
         }
         val byWeek = past.groupBy { Rules.monday(Rules.date(it.session.startedAt)) }
         return weeks(data, span, today).map { week ->
-            val values = byWeek[week.from].orEmpty().mapNotNull { value(it.log, metric) }
+            val values = byWeek[week.from].orEmpty().mapNotNull { value(data.exercise(id), it.log, metric) }
             SlotValue(week, if (metric == Metric.RPE) values.takeIf { it.isNotEmpty() }?.average() else values.maxOrNull())
         }
     }
@@ -164,7 +170,7 @@ object TrainingStats {
     /** Je Wiederholungszahl der schwerste geschaffte Satz, bei gleichem Gewicht der erste. */
     fun repBests(data: AppData, id: String): List<RepBest> =
         Rules.past(data, id).reversed()
-            .flatMap { p -> p.log.sets.filter { counts(it) && it.kind != SetKind.ZUSATZ && it.kg > 0 && it.reps > 0 }.map { RepBest(it.reps, it, p.session.startedAt) } }
+            .flatMap { p -> p.log.sets.filter { counts(it) && !it.kind.extra && it.kg > 0 && it.reps > 0 }.map { RepBest(it.reps, it, p.session.startedAt) } }
             .groupBy { it.reps }.map { (_, list) -> list.maxBy { it.set.kg } }.sortedBy { it.reps }
 
     /** Bester Satz je Übung nach 1RM, der jüngste Bestwert zuerst. */
@@ -205,7 +211,7 @@ object TrainingStats {
         fun of(e: LoggedExercise) = share(data.exercise(e.exerciseId), muscle)
         return when (metric) {
             Metric.SAETZE -> sessions.sumOf { s -> s.exercises.sumOf { of(it) * it.sets.count(::counts) } }
-            Metric.VOLUMEN -> sessions.sumOf { s -> s.exercises.sumOf { e -> of(e) * e.sets.filter(::counts).sumOf { it.kg * it.reps } } }
+            Metric.VOLUMEN -> sessions.sumOf { s -> s.exercises.sumOf { e -> of(e) * moved(data.exercise(e.exerciseId), e) } }
             // Ein halber Satz nebenbei ist noch kein Training für den Muskel.
             Metric.TRAININGS -> sessions.count { s -> s.exercises.sumOf { of(it) * it.sets.count(::counts) } >= 1 }.toDouble()
             else -> 0.0
@@ -267,14 +273,14 @@ object TrainingStats {
 
     // ---- Training gesamt ----
 
-    private fun totals(sessions: List<Session>) =
-        Totals(sessions.size, sessions.sumOf { s -> s.exercises.sumOf { it.sets.count(::counts) } }, sessions.sumOf { it.volume }, sessions.sumOf { it.durationSec })
+    private fun totals(data: AppData, sessions: List<Session>) =
+        Totals(sessions.size, sessions.sumOf { s -> s.exercises.sumOf { it.sets.count(::counts) } }, sessions.sumOf { moved(data, it) }, sessions.sumOf { it.durationSec })
 
     private fun totalsFrom(span: StatSpan, today: LocalDate) = if (span == StatSpan.JAHR) months(today).first().from else start(span, today)
 
     fun totals(data: AppData, span: StatSpan, today: LocalDate): Totals {
         val from = totalsFrom(span, today)
-        return totals(sessions(data).filter { Rules.date(it.startedAt) >= from })
+        return totals(data, sessions(data).filter { Rules.date(it.startedAt) >= from })
     }
 
     /** Der gleich lange Zeitraum direkt davor. Null, wenn der Verlauf ihn nicht ganz abdeckt. */
@@ -284,13 +290,13 @@ object TrainingStats {
         val all = sessions(data)
         // Der Anfang darf eine Woche fehlen: Nicht jeder Zeitraum beginnt mit einem Trainingstag.
         if (all.isEmpty() || Rules.date(all.first().startedAt) > before.plusDays(6)) return null
-        return totals(all.filter { Rules.date(it.startedAt).let { d -> d >= before && d < from } }).takeIf { it.trainings > 0 }
+        return totals(data, all.filter { Rules.date(it.startedAt).let { d -> d >= before && d < from } }).takeIf { it.trainings > 0 }
     }
 
     fun training(data: AppData, metric: Metric, span: StatSpan, today: LocalDate): List<SlotValue> {
         val all = sessions(data)
         return barSlots(data, span, today).map { slot ->
-            val t = totals(all.filter { Rules.date(it.startedAt) in slot })
+            val t = totals(data, all.filter { Rules.date(it.startedAt) in slot })
             SlotValue(slot, metric(t, metric).takeIf { it > 0 })
         }
     }

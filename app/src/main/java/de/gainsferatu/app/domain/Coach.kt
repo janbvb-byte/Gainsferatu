@@ -120,9 +120,11 @@ object Coach {
         if (level == CoachLevel.GEWICHTE) return null
         val item = s.items[itemIndex]
         val set = item.sets[setIndex]
-        if (set.state != SetState.FERTIG || set.kind == SetKind.AUFWAERMEN || set.kind == SetKind.ZUSATZ) return null
+        if (set.state != SetState.FERTIG || set.kind == SetKind.AUFWAERMEN || set.kind.extra) return null
         val exercise = data.exercise(item.exerciseId)
         val voice = Voice(level, data.coach)
+        // Im Dropset geht es sofort weiter, da ist nur Zeit für einen Bestwert.
+        if (item.dropping) return record(data, item, setIndex, exercise, voice)?.let { Spoken(it, voice.memory) }
         val say = help(data, s, item, setIndex, exercise, voice)
             ?: record(data, item, setIndex, exercise, voice)
             ?: moreWeight(data, s, item, setIndex, exercise)
@@ -165,7 +167,7 @@ object Coach {
         val old = Rules.past(data, exercise.id).map { it.log }
         val today = item.sets.take(index).filter { it.state == SetState.FERTIG && (it.kind == SetKind.ARBEIT || it.kind == SetKind.VERSUCH) }
         if (reps) {
-            val before = old.flatMap { it.sets }.filter { !it.failed && it.kind != SetKind.AUFWAERMEN && it.kind != SetKind.ZUSATZ && it.kg <= 0 && it.band == item.sets[index].band }
+            val before = old.flatMap { it.sets }.filter { !it.failed && it.kind != SetKind.AUFWAERMEN && !it.kind.extra && it.kg <= 0 && it.band == item.sets[index].band }
             val best = before.maxOfOrNull { it.reps } ?: return null
             return maxOf(best, today.maxOfOrNull { it.reps } ?: 0).toDouble()
         }
@@ -258,6 +260,10 @@ object Coach {
     /** Vor dem ersten Satz einer Übung: eine Alternative oder ein Supersatz. */
     fun beforeExercise(data: AppData, s: ActiveSession, itemIndex: Int, now: Long): Spoken? {
         val item = s.items.getOrNull(itemIndex) ?: return null
+        // Schmerzen gehen vor, in jeder Stufe.
+        if (item.untouched && !item.replaced && NextTime.hurt(data, item.exerciseId)) {
+            return Spoken(Say(SayKind.TIPP, "Letztes Mal hat es hier wehgetan.", "Fang leichter an oder tausch die Übung.", item.id, item.exerciseId), data.coach)
+        }
         if (!allowed(data, s) || !item.untouched || item.maxGoal != null || item.replaced) return null
         if (s.supersetOf(itemIndex).let { it.first != it.last }) return null
         val voice = Voice(data.settings.coach, data.coach)
@@ -322,7 +328,7 @@ object Coach {
         if (!allowed(data, s) || exercise.timed || item.maxGoal != null || item.replaced || sets.size < 2) return null
         if (s.supersetOf(index).let { it.first != it.last }) return null
         if (sets.any { it.state != SetState.FERTIG || it.reps < item.repMin } || sets.last().rpe > 8) return null
-        if (item.sets.any { it.kind == SetKind.ZUSATZ } || weekSets(data, s, exercise, now) >= WeekAdvice.MANY_SETS) return null
+        if (item.sets.any { it.kind.extra } || weekSets(data, s, exercise, now) >= WeekAdvice.MANY_SETS) return null
         val before = data.coach.events.any { it.kind == SayKind.ZUSATZSATZ && it.exerciseId == exercise.id }
         return (if (before) extraExercise(data, s, item, exercise, voice, now) else null) ?: extraSet(data, item, exercise, voice, now)
     }

@@ -51,6 +51,7 @@ import de.gainsferatu.app.AppViewModel
 import de.gainsferatu.app.data.Today
 import de.gainsferatu.app.data.repRange
 import de.gainsferatu.app.domain.Coach
+import de.gainsferatu.app.domain.NextTime
 import de.gainsferatu.app.data.ActiveItem
 import de.gainsferatu.app.data.Plan
 import de.gainsferatu.app.data.PlanDay
@@ -270,7 +271,7 @@ fun DayScreen(vm: AppViewModel, dayId: String, askNotifications: () -> Unit, onS
                     PlaceButton(away?.place?.name ?: data.planPlace(plan, day).name, away != null) { vm.sheet = { TodayPlaceSheet(vm, plan, day) } }
                 }
             }
-            if (running == null) DayTip(vm, deload, away, items)
+            if (running == null) DayTip(vm, day, deload, away, items)
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(C.Karte).padding(vertical = 8.dp)) {
                 items.forEach { item -> ExerciseRow(vm, item, deload, if (away == null) null else { { vm.sheet = { SwapSheet(vm, plan, day, item, items) } } }) }
                 if (items.isEmpty()) T("In diesem Training sind noch keine Übungen.", Modifier.padding(20.dp, 12.dp), color = C.Leise)
@@ -376,7 +377,7 @@ private fun PlanTip(vm: AppViewModel, plan: Plan, week: Int, early: List<String>
 
 /** Was nur dieses Training heute betrifft. */
 @Composable
-private fun DayTip(vm: AppViewModel, deload: Boolean, away: Today?, items: List<ActiveItem>) {
+private fun DayTip(vm: AppViewModel, day: PlanDay, deload: Boolean, away: Today?, items: List<ActiveItem>) {
     val settings = vm.data.settings
     when {
         away != null -> Tip {
@@ -384,6 +385,10 @@ private fun DayTip(vm: AppViewModel, deload: Boolean, away: Today?, items: List<
             T(Coach.placeText(settings.coach, away.place, items, LocalDate.now()), Modifier.padding(top = 2.dp), 15.sp, C.Nacht)
         }
         deload -> Tip("Deload: ${settings.deloadSetsPct} % weniger Sätze, ${settings.deloadKgPct} % leichter.")
+        settings.askAfter -> {
+            val tips = remember(vm.data, day.id) { NextTime.tips(vm.data, day.id) }
+            if (tips.isNotEmpty()) Tip { TipLines(tips) }
+        }
     }
 }
 

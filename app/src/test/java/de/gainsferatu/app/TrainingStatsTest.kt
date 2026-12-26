@@ -1,6 +1,11 @@
 package de.gainsferatu.app
 
 import de.gainsferatu.app.data.AppData
+import de.gainsferatu.app.data.load
+import de.gainsferatu.app.data.Load
+import de.gainsferatu.app.data.Exercise
+import de.gainsferatu.app.data.Equipment
+import de.gainsferatu.app.data.Catalog
 import de.gainsferatu.app.data.AppJson
 import de.gainsferatu.app.data.CardKind
 import de.gainsferatu.app.data.CoachLevel
@@ -67,6 +72,30 @@ class TrainingStatsTest {
         assertEquals(4, TrainingStats.exercise(data, "bankdruecken", Metric.EINS_RM, StatSpan.WOCHEN, today).size)
         assertEquals(12, TrainingStats.exercise(data, "bankdruecken", Metric.SAETZE, StatSpan.JAHR, today).size)
         assertEquals(52, TrainingStats.exercise(data, "bankdruecken", Metric.EINS_RM, StatSpan.JAHR, today).size)
+    }
+
+    @Test
+    fun `Bewegtes Gewicht zaehlt beide Hanteln und beide Seiten, aber keine Sekunden`() {
+        fun moved(id: String, vararg sets: LoggedSet) = TrainingStats.moved(AppData(), session(monday, log(id, *sets)))
+        assertEquals(500.0, moved("bankdruecken", set(50.0, 10)), 0.0)
+        assertEquals(400.0, moved("bankdruecken_kh", set(20.0, 10)), 0.0)
+        assertEquals(400.0, moved("rudern_kh", set(20.0, 10)), 0.0)
+        assertEquals(800.0, moved("bulgarische", set(20.0, 10)), 0.0)
+        assertEquals(200.0, moved("trizeps_kh", set(20.0, 10)), 0.0)
+        assertEquals(0.0, moved("farmers_walk", set(20.0, 60)), 0.0)
+        // Drops zählen zum bewegten Gewicht, aber nicht als Bestwert.
+        val data = AppData(sessions = listOf(session(monday, log("bankdruecken", set(50.0, 5), set(40.0, 20, SetKind.DROP)))))
+        assertEquals(1050.0, TrainingStats.moved(data, data.sessions[0]), 0.0)
+        assertEquals(5.0, TrainingStats.exercise(data, "bankdruecken", Metric.WIEDERHOLUNGEN, StatSpan.WOCHEN, today).last().value!!, 0.0)
+    }
+
+    @Test
+    fun `Eigene Uebungen leiten ab, wie das Gewicht zaehlt`() {
+        fun load(name: String, equipment: Equipment) = Exercise("x", name, equipment, emptyList(), custom = true).load
+        assertEquals(Load.HANTEL, load("Curls", Equipment.KURZHANTEL))
+        assertEquals(Load.SEITE, load("Drücken einarmig", Equipment.KURZHANTEL))
+        assertEquals(Load.GESAMT, load("Drücken", Equipment.GERAET))
+        assertTrue(Catalog.all.filter { it.equipment == Equipment.LANGHANTEL }.all { it.load == Load.GESAMT })
     }
 
     @Test

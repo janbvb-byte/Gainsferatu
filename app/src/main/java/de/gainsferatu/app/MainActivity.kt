@@ -333,6 +333,7 @@ private fun RunningBar(vm: AppViewModel, s: ActiveSession) {
     val item = s.items.getOrNull(s.current)
     val open = item?.openIndex ?: -1
     val detail = when {
+        s.warmup != null -> if (s.warmup.startedAt == null) "Aufwärmen?" else "Aufwärmen, ${vm.data.settings.warmupKind.label}"
         item == null -> "Noch keine Übung"
         open < 0 -> "Fertig: ${vm.data.exercise(item.exerciseId).name}"
         item.sets[open].kind == SetKind.ARBEIT -> "${item.setLabel(open)} von ${item.workCount}, ${vm.data.exercise(item.exerciseId).name}"
@@ -350,7 +351,7 @@ private fun RunningBar(vm: AppViewModel, s: ActiveSession) {
             T("${s.title} läuft", weight = FontWeight.SemiBold, maxLines = 1)
             T(detail, size = 14.sp, color = C.Leise, maxLines = 1)
         }
-        if (rest != null) T("Pause", size = 14.sp, color = C.Lachs)
+        if (rest != null && s.warmup == null) T("Pause", size = 14.sp, color = C.Lachs)
         Num(clock(if (rest != null) restSeconds(rest, now) else s.elapsedMs(now) / 1000), size = 28.sp, weight = FontWeight.SemiBold)
         LineIcon(Icons.UP, 20.dp)
     }

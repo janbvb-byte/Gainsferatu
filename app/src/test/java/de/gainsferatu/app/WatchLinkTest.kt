@@ -10,6 +10,8 @@ import de.gainsferatu.link.WatchMessage
 import de.gainsferatu.link.WatchProtocol
 import de.gainsferatu.link.WatchSet
 import de.gainsferatu.link.WatchTraining
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -58,6 +60,7 @@ class WatchLinkTest {
         vm = AppViewModel(app)
         val plan = vm.data.standardPlan!!
         vm.start(plan, plan.days.first(), deload = false, recovery = null)
+        vm.skipWarmup()
     }
 
     private fun send(action: WatchAction, item: String = "", index: Int = -1, kg: Double = 0.0, reps: Int = 0, seconds: Int = 0) =
@@ -144,6 +147,49 @@ class WatchLinkTest {
         assertNotNull(vm.running.session)
     }
 
+    /** Beginnt neu und lässt die Frage nach dem Aufwärmen stehen. */
+    private fun ask() {
+        val plan = vm.data.standardPlan!!
+        vm.discardSession()
+        vm.start(plan, plan.days.first(), deload = false, recovery = null)
+    }
+
+    @Test
+    fun `Aufwaermen von der Uhr aus`() {
+        ask()
+        assertEquals(false, training.warmup!!.running)
+        send(WatchAction.AUFWAERMEN, seconds = 600)
+        assertTrue(training.warmup!!.running)
+        assertNotNull(training.restEndsAt)
+        send(WatchAction.PAUSE_BEENDEN)
+        assertNull(training.warmup)
+        assertNull(training.restEndsAt)
+        ask()
+        send(WatchAction.AUFWAERMEN)
+        assertNull(training.warmup)
+    }
+
+    @Test
+    fun `Die Uhr-App 0_12_2 versteht jeden neuen Stand und kann trotz Aufwaermfrage loslegen`() {
+        fun old() = OldWatch.read(WatchProtocol.encode(WatchMessage(training, 1)))
+        ask()
+        assertEquals("Satz 1 von ${vm.running.session!!.items[0].workCount}", old().set!!.label)
+        vm.startWarmup()
+        assertEquals(vm.running.session!!.restEndsAt, old().restEndsAt)
+        // Sie schickt gleich den ersten Satz, das Aufwärmen ist damit vorbei. Gemerkt bleibt, was am Handy gewählt war.
+        val s = old().set!!
+        vm.fromWatch(WatchProtocol.command(OldWatch.finish(vm.running.session!!.id, s))!!)
+        assertNull(vm.running.session!!.warmup)
+        assertEquals(SetState.FERTIG, vm.running.session!!.items[0].sets[0].state)
+        assertTrue(vm.data.settings.warmup)
+        // Ein Dropset ist für sie ein weiterer Satz ohne Pause.
+        vm.editSet(0, 1) { it.copy(kg = 60.0) }
+        vm.switchToDropset()
+        vm.fromWatch(WatchProtocol.command(OldWatch.finish(vm.running.session!!.id, old().set!!))!!)
+        assertEquals("Drop 1", old().set!!.label)
+        assertNull(old().restEndsAt)
+    }
+
     @Test
     fun `Bei geschlossener App uebernimmt der Dienst und die Oberflaeche liest danach dasselbe`() {
         assertSame(vm, Owner.get(app))
@@ -159,4 +205,30 @@ class WatchLinkTest {
         assertEquals(78.0, ui.running.session!!.items.first().sets[1].kg, 0.0)
         assertEquals(ui.running, Store(app.filesDir).loadRunning())
     }
+}
+
+/** Das Austauschformat der Uhr-App 0.12.2, festgehalten wie ausgeliefert. Nicht anpassen: Diese Fassung kann noch auf der Uhr sein. */
+private object OldWatch {
+    @Serializable data class Message(val training: Training?, val sentAt: Long)
+
+    @Serializable data class Training(
+        val session: String, val title: String, val startedAt: Long, val pausedAt: Long? = null, val exercises: List<Exercise>,
+        val set: OldSet? = null, val restStartedAt: Long? = null, val restEndsAt: Long? = null,
+    )
+
+    @Serializable data class Exercise(
+        val item: String, val exercise: String, val name: String, val done: Int, val total: Int, val finished: Boolean, val skipped: Boolean = false,
+    )
+
+    @Serializable data class OldSet(
+        val item: String, val index: Int, val label: String, val kg: Double, val reps: Int, val kgStep: Double, val repStep: Int = 1,
+        val kgUnit: String = "kg", val repUnit: String = "Wdh.", val band: String? = null, val text: String,
+    )
+
+    private val json = Json { ignoreUnknownKeys = true }
+
+    fun read(bytes: ByteArray): Training = json.decodeFromString(Message.serializer(), bytes.decodeToString()).training!!
+
+    fun finish(session: String, s: OldSet): ByteArray =
+        """{"action":"FERTIG","session":"$session","item":"${s.item}","set":${s.index},"kg":${s.kg},"reps":${s.reps},"seconds":0}""".encodeToByteArray()
 }

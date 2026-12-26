@@ -78,6 +78,7 @@ import androidx.wear.compose.foundation.rotary.rotaryScrollable
 import de.gainsferatu.link.WatchExercise
 import de.gainsferatu.link.WatchSet
 import de.gainsferatu.link.WatchTraining
+import de.gainsferatu.link.WatchWarmup
 import kotlinx.coroutines.delay
 import java.io.IOException
 import java.text.DecimalFormat
@@ -126,6 +127,7 @@ fun Uhr(dark: Boolean = false, minute: Long = 0) = BoxWithConstraints(Modifier.f
             when {
                 training == null -> if (Training.known) NoTraining()
                 dark -> Dark(training, minute)
+                training.warmup != null && !training.warmup.running -> AskWarmup(training.warmup)
                 set == null -> Finished(training)
                 else -> Running(training, set)
             }
@@ -167,7 +169,7 @@ private fun BoxScope.Running(training: WatchTraining, set: WatchSet) {
     var list by remember { mutableStateOf(false) }
     when {
         list -> Exercises(training, set) { list = false }
-        left > 0 && !editing -> Rest(training, set, left, part) { editing = true }
+        left > 0 && (!editing || training.warmup != null) -> Rest(training, set, left, part) { editing = true }
         else -> CurrentSet(training, set, left, part) { list = true }
     }
 }
@@ -288,22 +290,39 @@ private fun Pill(value: String, unit: String, up: String, down: String, on: Bool
 @Composable
 private fun BoxScope.Rest(training: WatchTraining, set: WatchSet, left: Long, part: Float, edit: () -> Unit) {
     Ring(part)
-    T("Pause", Modifier.align(Alignment.TopCenter).offset(y = 25.dp), 14f, F.Leise)
+    val warmup = training.warmup
+    T(if (warmup != null) "Aufwärmen" else "Pause", Modifier.align(Alignment.TopCenter).offset(y = 25.dp), 14f, F.Leise)
     T(clock(left), Modifier.align(Alignment.TopCenter).offset(y = 41.dp), 72f, weight = FontWeight.SemiBold, font = Schmal)
     // Nach dem letzten Satz einer Übung ist wichtiger, wie die nächste heißt.
     val first = training.exercises.firstOrNull { it.item == set.item }?.takeIf { it.done == 0 }
     Column(
         Modifier.align(Alignment.TopCenter).offset(y = 115.dp).width(172.dp).height(42.dp)
-            .clickable(role = Role.Button, onClickLabel = "Satz ändern", onClick = edit),
+            .clickable(warmup == null, role = Role.Button, onClickLabel = "Satz ändern", onClick = edit),
         Arrangement.Center,
         Alignment.CenterHorizontally,
     ) {
-        T(first?.name ?: set.label, size = 14f, min = 11f)
-        T(set.text, size = 16f, weight = FontWeight.SemiBold, min = 11f)
+        if (warmup != null) {
+            T(warmup.kind, size = 16f, weight = FontWeight.SemiBold, min = 11f)
+            T("Danach ${first?.name.orEmpty()}", size = 14f, min = 11f)
+        } else {
+            T(first?.name ?: set.label, size = 14f, min = 11f)
+            T(set.text, size = 16f, weight = FontWeight.SemiBold, min = 11f)
+        }
     }
     Round("−15", "15 Sekunden kürzer", Modifier.offset(41.dp, 157.dp).size(44.dp, 40.dp), F.Knopf) { Training.changeRest(-15) }
-    Round("Weiter", "Pause beenden", Modifier.offset(89.dp, 172.dp).size(62.dp, 46.dp), F.Rot) { Training.endRest() }
+    Round("Weiter", if (warmup != null) "Aufwärmen beenden" else "Pause beenden", Modifier.offset(89.dp, 172.dp).size(62.dp, 46.dp), F.Rot) { Training.endRest() }
     Round("+15", "15 Sekunden länger", Modifier.offset(155.dp, 157.dp).size(44.dp, 40.dp), F.Knopf) { Training.changeRest(15) }
+}
+
+/** Dauer und Gerät kommen vom Handy, dort lassen sie sich ändern. */
+@Composable
+private fun BoxScope.AskWarmup(warmup: WatchWarmup) {
+    val top = Modifier.align(Alignment.TopCenter)
+    T("Aufwärmen?", top.offset(y = 40.dp), 24f, weight = FontWeight.SemiBold)
+    T(warmup.kind, top.offset(y = 78.dp).width(190.dp), 16f, F.Leise, min = 12f)
+    T("${warmup.minutes} min", top.offset(y = 98.dp), 16f, F.Leise)
+    Round(if (Training.waiting) "…" else "Nein", "Nicht aufwärmen", Modifier.offset(32.dp, 134.dp).size(84.dp, 60.dp), F.Knopf) { Training.warmup(0) }
+    Round(if (Training.waiting) "…" else "Ja", "Aufwärmen starten", Modifier.offset(124.dp, 134.dp).size(84.dp, 60.dp), F.Rot) { Training.warmup(warmup.minutes * 60) }
 }
 
 @Composable
@@ -377,7 +396,8 @@ private fun BoxScope.Dark(training: WatchTraining, minute: Long) {
     val name = training.exercises.firstOrNull { it.item == set?.item }?.name ?: training.title
     val top = Modifier.align(Alignment.TopCenter)
     val head = when {
-        rest != null -> "Pause bis ${SimpleDateFormat("HH:mm:ss", Locale.GERMANY).format(Date(rest))}"
+        training.warmup?.running == false -> "Aufwärmen?"
+        rest != null -> "${if (training.warmup != null) "Aufwärmen" else "Pause"} bis ${SimpleDateFormat("HH:mm:ss", Locale.GERMANY).format(Date(rest))}"
         else -> set?.label ?: "Alles geschafft"
     }
     T(head, top.offset(y = 46.dp), 14f, F.Leise)

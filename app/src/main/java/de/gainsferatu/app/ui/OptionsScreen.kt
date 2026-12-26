@@ -73,6 +73,9 @@ fun OptionsScreen(vm: AppViewModel, onExport: () -> Unit, onSaveFile: () -> Unit
                 SmallButton("Trainings übernehmen", Modifier.fillMaxWidth(), Icons.IMPORT) { vm.openHistory() }
             }
         }
+        Card {
+            SwitchRow("Fragen nach dem Training", "Daraus werden Tipps fürs nächste Mal", s.askAfter, { on -> vm.settings { it.copy(askAfter = on) } })
+        }
         Card(onClick = { vm.open(Screen.Coach) }) {
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {

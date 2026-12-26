@@ -9,6 +9,7 @@ import de.gainsferatu.app.ui.setText
 import de.gainsferatu.link.WatchExercise
 import de.gainsferatu.link.WatchSet
 import de.gainsferatu.link.WatchTraining
+import de.gainsferatu.link.WatchWarmup
 
 /** Das laufende Training, so wie es die Uhr zeigt. */
 object WatchView {
@@ -34,6 +35,7 @@ object WatchView {
             set = item?.let { set(data, it) },
             restStartedAt = s.restStartedAt,
             restEndsAt = s.restEndsAt,
+            warmup = s.warmup?.let { WatchWarmup(it.startedAt != null, data.settings.warmupMin, data.settings.warmupKind.label) },
         )
     }
 
@@ -53,8 +55,8 @@ object WatchView {
             reps = set.reps,
             kgStep = data.settings.incUpper.coerceAtLeast(0.25),
             repStep = if (exercise.timed) 5 else 1,
-            kgUnit = if (exercise.bodyweight) "kg extra" else "kg",
-            repUnit = exercise.repUnit,
+            kgUnit = exercise.kgEntry,
+            repUnit = exercise.repEntry,
             band = set.band?.label,
             text = setText(exercise, set.kg, set.reps, set.band),
         )

@@ -47,6 +47,25 @@ data class Today(
     }
 }
 
+private val loadIds: Map<Load, Set<String>> = mapOf(
+    Load.GESAMT to "trizeps_kh goblet_sumo ueberzug_kh",
+    Load.SEITE to "rudern_kh konzentrationscurls seitheben_kabel glute_kickback holzhacker ausfallschritt_kg band_donkey_kick band_kickback " +
+        "band_clamshell band_fire_hydrant band_standing_hip_abduction band_dead_bug band_pallof_press band_woodchop",
+    Load.HANTEL_SEITE to "bulgarische ausfallschritt step_up",
+).mapValues { it.value.split(' ').toSet() }
+
+/** Kurzhanteln gibt es paarweise, außer die Übung steht oben oder heißt einarmig. */
+val Exercise.load: Load get() {
+    ownLoad?.let { return it }
+    loadIds.entries.firstOrNull { id in it.value }?.let { return it.key }
+    return when {
+        name.contains("einarmig", ignoreCase = true) -> Load.SEITE
+        name.contains("einbeinig", ignoreCase = true) -> if (equipment == Equipment.KURZHANTEL) Load.HANTEL_SEITE else Load.SEITE
+        equipment == Equipment.KURZHANTEL -> Load.HANTEL
+        else -> Load.GESAMT
+    }
+}
+
 /** Bewegungsrichtung. Ein Ersatz soll dieselbe Bewegung trainieren, nicht nur denselben Muskel. */
 enum class Move {
     DRUECKEN, FLIEGENDE, UEBERKOPF, HEBEN, HINTEN, SHRUGS, ZIEHEN, RUDERN, HUEFTBEUGE, CURLS, GRIFF, TRIZEPS,
