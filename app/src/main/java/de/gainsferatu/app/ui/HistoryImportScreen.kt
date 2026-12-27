@@ -35,11 +35,11 @@ private fun Enter(vm: AppViewModel, onPickFile: () -> Unit) = Page(
     onBack = { vm.back() },
     bottom = { BigButton(if (vm.importing) "Wird gelesen …" else "Datei wählen", enabled = !vm.importing, onClick = onPickFile) },
 ) {
-    Tip(vm.importError ?: "Hol deine bisherigen Trainings aus Alpha Progression. Was schon hier steht, bleibt.")
+    Tip(vm.importError ?: "Hol deine bisherigen Trainings aus Alpha Progression oder Hevy. Was schon hier steht, bleibt.")
     Heading("So geht es")
-    T("1. Öffne in Alpha Progression die Einstellungen und tippe auf Trainingsdaten exportieren.", size = 15.sp, color = C.Leise)
-    T("2. Wähl Workouts und speicher die Datei, oder teil sie gleich mit Gainsferatu.", size = 15.sp, color = C.Leise)
-    T("3. Wähl die Datei hier aus. Du siehst erst eine Vorschau.", size = 15.sp, color = C.Leise)
+    T("Alpha Progression: Öffne die Einstellungen, tippe auf Trainingsdaten exportieren und wähl Workouts.", size = 15.sp, color = C.Leise)
+    T("Hevy: Öffne im Profil die Einstellungen, tippe auf Export & Import Data, dann auf Export Data und Export Workouts.", size = 15.sp, color = C.Leise)
+    T("Speicher die Datei und wähl sie hier aus, oder teil sie gleich mit Gainsferatu. Du siehst erst eine Vorschau.", size = 15.sp, color = C.Leise)
 }
 
 @Composable
@@ -53,7 +53,8 @@ private fun Preview(vm: AppViewModel, draft: HistoryDraft) {
     val ready = sessions.count { s -> s.exercises.any { e -> taken[e.name]?.let { HistoryImport.usable(it, e.sets).isNotEmpty() } == true } }
     val left = taken.flatMap { (name, exercise) -> raw.getValue(name) - HistoryImport.usable(exercise, raw.getValue(name)).toSet() }
     val assisted = left.count { it.kg < 0 }
-    val empty = left.size - assisted
+    val seconds = left.count { it.seconds && it.kg >= 0 }
+    val empty = left.size - assisted - seconds
     val unsure = lines.count { it.include && !it.match.certain }
     Page(
         "Übernehmen",
@@ -70,12 +71,23 @@ private fun Preview(vm: AppViewModel, draft: HistoryDraft) {
                 else -> "Bei $unsure Übungen bin ich unsicher. Tipp sie an und wähl die richtigen."
             },
         )
+        val days = remember(draft) { if (draft.raw.sessions.any { it.prefix == HistoryImport.HEVY }) vm.historyPlan().size else 0 }
+        if (days > 0) {
+            Card(vertical = 16.dp) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Heading("Auch als Plan")
+                    T("Ein Tag je Trainingsname, nach dem jeweils letzten Training aus diesem Zeitraum: ${count(days, "Tag", "Tage")}.", size = 15.sp, color = C.Leise)
+                    SmallButton("Plan daraus machen", Modifier.fillMaxWidth(), Icons.IMPORT) { vm.planFromHistory() }
+                }
+            }
+        }
         draft.raw.notes.forEach { T(it, size = 15.sp, color = C.Bernstein) }
         if (sessions.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 T("${longDate(sessions.first().start.toLocalDate())} bis ${longDate(sessions.last().start.toLocalDate())}", weight = FontWeight.Medium)
                 if (known > 0) T("${count(known, "Einheit ist", "Einheiten sind")} schon in der App.", size = 15.sp, color = C.Leise)
                 if (empty > 0) T("${count(empty, "Satz ohne eingetragenes Gewicht fällt", "Sätze ohne eingetragenes Gewicht fallen")} weg.", size = 15.sp, color = C.Leise)
+                if (seconds > 0) T("${count(seconds, "Satz nach Zeit fällt", "Sätze nach Zeit fallen")} weg, die Übung zählt hier in Wiederholungen.", size = 15.sp, color = C.Leise)
                 if (assisted > 0) T("${count(assisted, "Satz mit Unterstützung fällt", "Sätze mit Unterstützung fallen")} weg, das kennt die App nicht.", size = 15.sp, color = C.Leise)
                 if (sessions.any { s -> s.exercises.any { e -> e.sets.any { it.rir == null && !it.warmup } } }) {
                     T("Sätze ohne Angabe zur Anstrengung bekommen RPE ${HistoryImport.DEFAULT_RPE}.", size = 15.sp, color = C.Leise)

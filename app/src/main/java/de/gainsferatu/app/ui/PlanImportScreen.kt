@@ -64,7 +64,7 @@ private fun Preview(vm: AppViewModel, draft: ImportDraft) {
     val unsure = lines.count { !it.match.certain }
     Page(
         "Plan prüfen",
-        onBack = { vm.importDraft = null },
+        onBack = { if (vm.planFromHistory) vm.back() else vm.importDraft = null },
         bottom = { BigButton("Plan speichern", enabled = lines.isNotEmpty()) { vm.saveImport() } },
     ) {
         Field("Name", draft.name) { vm.importDraft = draft.copy(name = it) }

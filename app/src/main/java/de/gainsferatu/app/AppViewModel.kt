@@ -58,11 +58,13 @@ import de.gainsferatu.app.domain.ExerciseMatcher
 import de.gainsferatu.app.domain.HealthMerge
 import de.gainsferatu.app.domain.HealthFeed
 import de.gainsferatu.app.domain.HealthSnapshot
+import de.gainsferatu.app.domain.HevyHistory
 import de.gainsferatu.app.domain.HistoryImport
 import de.gainsferatu.app.domain.HistorySpan
 import de.gainsferatu.app.domain.Match
 import de.gainsferatu.app.domain.PlanImport
 import de.gainsferatu.app.domain.PlanImportException
+import de.gainsferatu.app.domain.RawDay
 import de.gainsferatu.app.domain.RawHistory
 import de.gainsferatu.app.domain.RawItem
 import de.gainsferatu.app.domain.RawName
@@ -1399,13 +1401,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         savePlan(plan)
         if (draft.standard) makeStandard(plan.id)
         importDraft = null
-        if (draft.standard) {
+        message = Message("${plan.name} ist gespeichert")
+        if (planFromHistory) {
+            // Zurück zu den Trainings, die vielleicht noch zu übernehmen sind. Neue Übungen gibt es jetzt schon.
+            historyDraft = historyDraft?.let { h ->
+                h.copy(lines = h.lines.map { l -> created[l.match.exercise.name to l.match.exercise.equipment]?.takeIf { l.match.isNew }?.let { l.copy(match = Match(it, l.match.certain)) } ?: l })
+            }
+            back()
+        } else if (draft.standard) {
             tab(Screen.Training)
         } else {
             tab(Screen.Training)
             planMenu = true
         }
-        message = Message("${plan.name} ist gespeichert")
     }
 
     // ---- Trainings aus einer anderen App ----
@@ -1418,14 +1426,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (screen != Screen.HistoryImport) open(Screen.HistoryImport)
     }
 
-    /** Eine Datei kann einen Plan oder die Trainings aus Alpha Progression enthalten. */
+    /** Eine Datei kann einen Plan oder die Trainings aus Alpha Progression oder Hevy enthalten. */
     fun readFile(text: String) {
         if (importing) return
-        if (AlphaHistory.matches(text)) {
+        if (AlphaHistory.matches(text) || HevyHistory.matches(text)) {
             openHistory()
             readHistory(text)
         } else if (screen == Screen.HistoryImport) {
-            importError = "Das ist nicht die richtige Datei. Wähl beim Export in Alpha Progression Workouts."
+            importError = "Das ist nicht die richtige Datei. Wähl beim Export in Alpha Progression oder Hevy die Workouts."
         } else {
             if (screen !is Screen.PlanImport) openImport()
             readPlan(text)
@@ -1438,9 +1446,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val custom = data.customExercises
                 historyDraft = withContext(Dispatchers.Default) {
-                    val raw = AlphaHistory.parse(text)
+                    val raw = if (HevyHistory.matches(text)) HevyHistory.parse(text) else AlphaHistory.parse(text)
                     val names = raw.sessions.flatMap { s -> s.exercises.map { it.name } }.distinct()
-                    HistoryDraft(raw, names.map { HistoryLine(it, ExerciseMatcher.match(it.name, it.equipment, custom)) })
+                    val timed = raw.sessions.flatMap { it.exercises }.groupBy { it.name }.filterValues { all -> all.all { e -> e.sets.all { it.seconds } } }.keys
+                    HistoryDraft(
+                        raw,
+                        names.map { name ->
+                            val match = ExerciseMatcher.match(name.name, name.equipment, custom)
+                            HistoryLine(name, if (match.isNew && name in timed) match.copy(exercise = match.exercise.copy(timed = true)) else match)
+                        },
+                    )
                 }
             } catch (e: PlanImportException) {
                 importError = e.message
@@ -1458,6 +1473,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun editHistory(name: RawName, change: (HistoryLine) -> HistoryLine) {
         val draft = historyDraft ?: return
         historyDraft = draft.copy(lines = draft.lines.map { if (it.name == name) change(it) else it })
+    }
+
+    /** Der Plan entsteht gerade aus fremden Trainings, darunter liegt noch deren Vorschau. */
+    val planFromHistory: Boolean get() = screen is Screen.PlanImport && backStack.getOrNull(backStack.size - 2) == Screen.HistoryImport
+
+    fun historyPlan(): List<RawDay> {
+        val draft = historyDraft ?: return emptyList()
+        return HistoryImport.plan(draft.raw, draft.span, LocalDate.now(), draft.lines.filter { it.include }.associate { it.name to it.match.exercise })
+    }
+
+    /** Macht aus dem letzten Training jeder Einheit einen Plan zum Prüfen. */
+    fun planFromHistory() {
+        val lines = historyDraft?.lines.orEmpty().associateBy { it.name }
+        val days = historyPlan()
+        if (days.isEmpty()) return
+        importError = null
+        importDraft = ImportDraft(
+            name = "Plan aus Hevy",
+            days = days.map { d -> ImportDay(d.name, d.items.map { ImportLine(it, lines.getValue(RawName(it.name, it.equipment)).match) }) },
+            notes = emptyList(),
+            standard = data.standardPlan == null,
+        )
+        open(Screen.PlanImport(""))
     }
 
     fun saveHistory() {

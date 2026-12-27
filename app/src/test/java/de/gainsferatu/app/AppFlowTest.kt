@@ -1338,6 +1338,28 @@ class AppFlowTest {
     }
 
     @Test
+    fun `Plan und Trainings aus der Hevy-Datei uebernehmen`() {
+        val before = vm.data
+        rule.runOnUiThread { vm.readFile(HevyFile.text.replace("Bent Over Row (Barbell)", "Zottman Superdings (Dumbbell)")) }
+        rule.waitUntil(5_000) { vm.historyDraft != null }
+        tap("Alles")
+        shot("39-hevy-trainings")
+        rule.onNodeWithText("Plan daraus machen").performScrollTo().performClick()
+        rule.waitForIdle()
+        shot("39b-hevy-plan")
+        tap("Plan speichern")
+        val plan = vm.data.plans.last()
+        assertEquals("Plan aus Hevy", plan.name)
+        assertEquals(listOf("Beine", "Einheit B"), plan.days.map { it.name })
+        // Danach geht es mit den Trainings weiter, ohne die neue Übung doppelt anzulegen.
+        tap("2 Einheiten übernehmen")
+        rule.waitForIdle()
+        assertEquals(2, vm.data.sessions.size - before.sessions.size)
+        assertEquals(1, vm.data.customExercises.size - before.customExercises.size)
+        assertEquals(plan.days[1].items[0].exerciseId, vm.data.sessions.first { it.title == "Einheit B" }.exercises[0].exerciseId)
+    }
+
+    @Test
     fun `Empfehlungen uebernehmen und im Training vorausgefuellt sehen`() {
         load()
         rule.runOnUiThread { vm.tab(Screen.Statistics) }
