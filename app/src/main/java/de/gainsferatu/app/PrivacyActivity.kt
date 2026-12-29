@@ -26,6 +26,7 @@ class PrivacyActivity : ComponentActivity() {
                     Page("Deine Daten", onBack = ::finish) {
                         T("Gainsferatu liest Schritte, Kalorien, Trainings, Strecke, Puls, Schlaf, Grundumsatz, VO₂max, Gewicht und Körperfett aus Health Connect. Daraus entstehen dein Tagesverbrauch, deine Trainings und dein Körperverlauf.")
                         T("Alles bleibt auf diesem Handy. Gainsferatu schickt deine Gesundheitsdaten nirgendwohin und schreibt nichts in Health Connect.")
+                        T("Hast du Nomnomicron installiert, darf es deinen Trainingsplan und die Trainings der letzten vier Wochen samt Kalorien lesen. Andere Apps dürfen das nicht.")
                         T("In der Sicherungsdatei für den Handywechsel sind die Werte enthalten. Du entscheidest selbst, wohin du sie teilst.")
                         T("Den Zugriff kannst du in Health Connect jederzeit entziehen.")
                     }
