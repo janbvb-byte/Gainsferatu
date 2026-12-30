@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import de.gainsferatu.app.AppViewModel
+import de.gainsferatu.app.data.Activities
 import de.gainsferatu.app.data.Today
 import de.gainsferatu.app.data.repRange
 import de.gainsferatu.app.domain.Coach
@@ -61,7 +62,7 @@ import kotlin.math.abs
 
 /** Startseite: oben der Plan, darunter seine Trainings. Gestartet wird erst auf der Seite des Trainings. */
 @Composable
-fun TrainingScreen(vm: AppViewModel) = Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
+fun TrainingScreen(vm: AppViewModel) = if (vm.data.settings.activity != Activities.STRENGTH) ActivityScreen(vm) else Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
     val plan = vm.data.standardPlan
     Row(Modifier.padding(top = 20.dp, bottom = 16.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
         Row(
@@ -79,6 +80,7 @@ fun TrainingScreen(vm: AppViewModel) = Column(Modifier.fillMaxSize().padding(hor
             )
             LineIcon(Icons.DOWN, 20.dp)
         }
+        IconButton(Icons.PLUS, "Training nachtragen") { vm.open(Screen.Entry(Activities.STRENGTH)) }
         IconButton(Icons.BOOK, "Übungsbibliothek") { vm.open(Screen.Library(LibraryMode.STOEBERN)) }
         IconButton(Icons.SETTINGS, "Einstellungen") { vm.open(Screen.Options) }
     }
@@ -91,7 +93,7 @@ private fun ColumnScope.NoPlan(vm: AppViewModel, plan: Plan?) {
         Tip(if (plan == null) "Ohne Plan kein Fleisch auf den Knochen. Leg einen an." else "Dieser Plan hat noch keinen Trainingstag.")
     }
     Column(Modifier.padding(top = 12.dp, bottom = 16.dp), Arrangement.spacedBy(12.dp)) {
-        CardioRow(vm)
+        OtherRow(vm)
         BigButton(if (plan == null) "Plan erstellen" else "Plan bearbeiten") { if (plan == null) newPlan(vm) else editPlan(vm, plan) }
     }
 }
@@ -107,14 +109,14 @@ private fun editPlan(vm: AppViewModel, plan: Plan) {
 }
 
 @Composable
-private fun CardioRow(vm: AppViewModel) = Row(
+private fun OtherRow(vm: AppViewModel) = Row(
     Modifier.fillMaxWidth().heightIn(min = 60.dp).clip(RoundedCornerShape(20.dp)).background(C.Karte)
-        .clickable(role = Role.Button) { vm.open(Screen.Cardio) }.padding(horizontal = 16.dp),
+        .clickable(role = Role.Button) { vm.chooseActivity() }.padding(horizontal = 16.dp),
     Arrangement.spacedBy(12.dp),
     Alignment.CenterVertically,
 ) {
-    LineIcon(Icons.RUNNER, 22.dp, C.Leise)
-    T("HIIT oder Laufen", Modifier.weight(1f), 17.sp, weight = FontWeight.Medium)
+    LineIcon(Icons.HIKE, 22.dp, C.Leise)
+    T("Andere Trainingsart", Modifier.weight(1f), 17.sp, weight = FontWeight.Medium)
     LineIcon(Icons.NEXT, 20.dp, C.Leise)
 }
 
@@ -148,7 +150,7 @@ private fun ColumnScope.Workouts(vm: AppViewModel, plan: Plan) {
                     bright = live || i == plan.nextDay,
                 )
             }
-            CardioRow(vm)
+            OtherRow(vm)
         }
     }
 }
@@ -280,6 +282,7 @@ fun DayScreen(vm: AppViewModel, dayId: String, askNotifications: () -> Unit, onS
         Box(Modifier.padding(top = 12.dp, bottom = 24.dp)) {
             when {
                 running != null -> BigButton("Weiter trainieren") { vm.openWorkout() }
+                vm.running.any -> BigButton("Zum laufenden Training", color = C.Text, textColor = C.Nacht) { vm.openRunning() }
                 items.isEmpty() -> BigButton("Übungen hinzufügen") { edit() }
                 else -> BigButton(
                     if (deload) "Deload starten" else "Training starten",

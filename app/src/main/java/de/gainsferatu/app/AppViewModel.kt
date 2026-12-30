@@ -15,22 +15,27 @@ import androidx.lifecycle.viewModelScope
 import de.gainsferatu.app.data.ActiveItem
 import de.gainsferatu.app.data.ActiveSession
 import de.gainsferatu.app.data.ActiveSet
+import de.gainsferatu.app.data.Activities
+import de.gainsferatu.app.data.Activity
 import de.gainsferatu.app.data.AppData
 import de.gainsferatu.app.data.Backup
 import de.gainsferatu.app.data.BackupCodec
 import de.gainsferatu.app.data.CoachEvent
 import de.gainsferatu.app.data.CoachLevel
+import de.gainsferatu.app.data.CustomActivity
 import de.gainsferatu.app.data.Equipment
 import de.gainsferatu.app.data.Exercise
 import de.gainsferatu.app.data.Feedback
 import de.gainsferatu.app.data.HiitRun
+import de.gainsferatu.app.data.Intensity
+import de.gainsferatu.app.data.LiveActivity
 import de.gainsferatu.app.data.LoggedExercise
 import de.gainsferatu.app.data.LoggedSet
 import de.gainsferatu.app.data.Measurement
+import de.gainsferatu.app.data.Place
 import de.gainsferatu.app.data.Plan
 import de.gainsferatu.app.data.PlanDay
 import de.gainsferatu.app.data.PlanItem
-import de.gainsferatu.app.data.Place
 import de.gainsferatu.app.data.Running
 import de.gainsferatu.app.data.Say
 import de.gainsferatu.app.data.SayKind
@@ -43,11 +48,14 @@ import de.gainsferatu.app.data.StarterPlans
 import de.gainsferatu.app.data.StatCard
 import de.gainsferatu.app.data.StatSpan
 import de.gainsferatu.app.data.Store
+import de.gainsferatu.app.data.Source
+import de.gainsferatu.app.data.Template
 import de.gainsferatu.app.data.Today
 import de.gainsferatu.app.data.Warmup
 import de.gainsferatu.app.data.WarmupKind
 import de.gainsferatu.app.data.newId
 import de.gainsferatu.app.data.possibleWith
+import de.gainsferatu.app.domain.ActivityKcal
 import de.gainsferatu.app.domain.Advice
 import de.gainsferatu.app.domain.AlphaHistory
 import de.gainsferatu.app.domain.AlphaProgression
@@ -55,8 +63,8 @@ import de.gainsferatu.app.domain.Alternatives
 import de.gainsferatu.app.domain.Coach
 import de.gainsferatu.app.domain.CycleStats
 import de.gainsferatu.app.domain.ExerciseMatcher
-import de.gainsferatu.app.domain.HealthMerge
 import de.gainsferatu.app.domain.HealthFeed
+import de.gainsferatu.app.domain.HealthMerge
 import de.gainsferatu.app.domain.HealthSnapshot
 import de.gainsferatu.app.domain.HevyHistory
 import de.gainsferatu.app.domain.HistoryImport
@@ -70,6 +78,8 @@ import de.gainsferatu.app.domain.RawItem
 import de.gainsferatu.app.domain.RawName
 import de.gainsferatu.app.domain.Rules
 import de.gainsferatu.app.domain.Spoken
+import de.gainsferatu.app.domain.TrackCode
+import de.gainsferatu.app.domain.TrackView
 import de.gainsferatu.app.domain.TrainingStats
 import de.gainsferatu.app.domain.WatchView
 import de.gainsferatu.app.domain.WeekAdvice
@@ -84,12 +94,13 @@ import de.gainsferatu.link.WatchAction
 import de.gainsferatu.link.WatchCommand
 import de.gainsferatu.link.WatchMessage
 import de.gainsferatu.link.WatchTraining
+import java.io.IOException
+import java.time.LocalDate
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.IOException
-import java.time.LocalDate
 
 data class Message(val text: String, val action: String? = null, val onAction: () -> Unit = {})
 
@@ -127,6 +138,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Die Planauswahl auf der Startseite ist aufgeklappt. */
     var planMenu by mutableStateOf(false)
 
+    /** Offene Auswahl der Trainingsart. Bekommt die Kennung der gewählten Art. */
+    var picker by mutableStateOf<((String) -> Unit)?>(null)
+
     /** Plan, der gerade bearbeitet wird. */
     var draft by mutableStateOf<Plan?>(null)
 
@@ -151,6 +165,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             data.sessions.firstOrNull { it.id == data.openSummary && now() - it.startedAt < Rules.DAY_MS }?.let { backStack += Screen.Summary(it.id, emptyList(), null) }
         }
         if (running.hiit != null) backStack += Screen.Cardio
+        running.live?.let {
+            follow(it)
+            backStack += Screen.Live
+        }
         tellWatch()
     }
 
@@ -166,12 +184,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun open(screen: Screen) {
         sheet = null
         planMenu = false
+        picker = null
         backStack += screen
     }
 
     fun back(): Boolean {
         if (sheet != null) {
             sheet = null
+            return true
+        }
+        if (picker != null) {
+            picker = null
             return true
         }
         if (planMenu) {
@@ -196,6 +219,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun tab(screen: Screen) {
         sheet = null
         planMenu = false
+        picker = null
         backStack.clear()
         backStack += screen
     }
@@ -249,8 +273,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun storeRunning(value: Running) {
+        val before = running.live
         running = value
         store.saveRunning(value)
+        if (before?.id != value.live?.id || before?.pausedAt != value.live?.pausedAt) follow(value.live)
         tellWatch()
     }
 
@@ -495,7 +521,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun start(plan: Plan, day: PlanDay, deload: Boolean, recovery: Int?) {
-        if (running.session != null) return
+        if (running.session != null || busy()) return
         if (plan.cycleStart == null) setWeek(plan, 0)
         rememberCycle()
         val away = todayAway(plan, day)
@@ -1164,15 +1190,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    // ---- HIIT und Laufen ----
+    // ---- Intervalle ----
 
-    fun startHiit() {
+    fun startHiit(activity: String = Activities.HIIT) {
+        if (busy()) return
         val c = data.settings
         storeRunning(
             running.copy(
-                hiit = HiitRun(now() + HIIT_LEAD_MS, c.hiitRounds, c.hiitWork, c.hiitRest, c.hiitHard, c.hiitExercises),
+                hiit = HiitRun(now() + HIIT_LEAD_MS, c.hiitRounds, c.hiitWork, c.hiitRest, c.hiitHard, c.hiitExercises, activity = activity),
             ),
         )
+        open(Screen.Cardio)
     }
 
     fun toggleHiit() {
@@ -1190,32 +1218,205 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val total = h.rounds * h.workSec + (h.rounds - 1) * h.restSec
         val seconds = (h.elapsedMs(now()) / 1000).coerceAtMost(total.toLong())
         storeRunning(running.copy(hiit = null))
-        if (!save || seconds <= 0) return
+        if (!save || seconds <= 0) {
+            tab(Screen.Training)
+            return
+        }
         val cycle = h.workSec + h.restSec
         val rounds = ((seconds + h.restSec) / cycle).toInt().coerceAtMost(h.rounds)
+        val activity = data.activity(h.activity)
+        val intensity = if (h.hard) Intensity.HART else Intensity.MITTEL
         val session = Session(
             kind = SessionKind.HIIT,
-            title = "HIIT",
+            title = activity.name,
             startedAt = h.startedAt,
             durationSec = seconds,
             rounds = rounds,
-            kcal = Rules.hiitKcal(data.bodyKg, h.hard, seconds),
+            activity = activity.id,
+            intensity = intensity,
+            kcal = ActivityKcal.of(activity, data.bodyKg, seconds, intensity),
         )
         update { it.copy(sessions = it.sessions + session) }
         replace(Screen.Summary(session.id, emptyList(), null))
     }
 
-    fun saveRun(minutes: Double, km: Double, at: Long) {
-        val session = Session(
-            kind = SessionKind.LAUF,
-            title = "Lauf",
-            startedAt = at,
-            durationSec = (minutes * 60).toLong(),
-            distanceKm = km,
-            kcal = Rules.runKcal(data.bodyKg, km),
+    // ---- Alle Trainingsarten ----
+
+    /** Es läuft immer nur ein Training. */
+    private fun busy(): Boolean {
+        if (!running.any) return false
+        message = Message("Beende erst das laufende Training.")
+        return true
+    }
+
+    /** Auswahl für den ersten Reiter. Die gewählte Art bleibt eingestellt. */
+    fun chooseActivity() {
+        if (busy()) return
+        tab(Screen.Training)
+        picker = ::showActivity
+    }
+
+    fun showActivity(id: String) {
+        settings { it.copy(activity = id) }
+        tab(Screen.Training)
+    }
+
+    /** Zuletzt genutzte Arten, aufgefüllt mit gängigen. */
+    fun recentActivities(count: Int): List<Activity> {
+        val used = data.sessions.filter { !it.skipped }.sortedByDescending { it.startedAt }.map { Activities.of(it).id }
+        return (listOf(data.settings.activity) + used + listOf(Activities.STRENGTH, Activities.HIIT, "wandern", Activities.BOULDER, Activities.RUN, "yoga"))
+            .distinct().filter { id -> id in Activities.byId || data.customActivities.any { it.id == id } }.take(count).map(data::activity)
+    }
+
+    fun addActivity(name: String, intensity: Intensity): String {
+        val custom = CustomActivity(name = name.trim(), intensity = intensity)
+        update { it.copy(customActivities = it.customActivities + custom) }
+        return custom.id
+    }
+
+    fun deleteActivity(id: String) = update { d ->
+        d.copy(
+            customActivities = d.customActivities.filter { it.id != id },
+            settings = if (d.settings.activity == id) d.settings.copy(activity = Activities.STRENGTH) else d.settings,
         )
-        update { it.copy(sessions = it.sessions + session) }
-        replace(Screen.Summary(session.id, emptyList(), null))
+    }
+
+    /** Wie beim letzten Mal, sonst mittel oder wie bei der eigenen Art angelegt. */
+    fun usualIntensity(id: String): Intensity =
+        data.sessions.filter { it.activity == id && it.intensity != null }.maxByOrNull { it.startedAt }?.intensity
+            ?: data.customActivities.firstOrNull { it.id == id }?.intensity ?: Intensity.MITTEL
+
+    fun startLive(id: String, intensity: Intensity, goalKm: Double? = null, goalMin: Int? = null) {
+        if (busy()) return
+        val a = data.activity(id)
+        val live = LiveActivity(
+            activity = id, startedAt = now(), intensity = intensity, goalKm = goalKm, goalMin = goalMin,
+            packKg = if (a.onFoot) data.settings.packKg else 0.0, laneM = data.settings.laneM,
+        )
+        storeRunning(running.copy(live = live))
+        open(Screen.Live)
+    }
+
+    fun live(change: (LiveActivity) -> LiveActivity) {
+        val current = running.live ?: return
+        storeRunning(running.copy(live = change(current)))
+    }
+
+    fun toggleLive() = live {
+        val since = it.pausedAt
+        if (since == null) it.copy(pausedAt = now()) else it.copy(pausedAt = null, pausedTotal = it.pausedTotal + now() - since)
+    }
+
+    /** Führt aus jedem Bildschirm zurück ins laufende Training. */
+    fun openRunning() {
+        when {
+            running.session != null -> openWorkout()
+            running.live != null -> {
+                tab(Screen.Training)
+                open(Screen.Live)
+            }
+            running.hiit != null -> {
+                tab(Screen.Training)
+                open(Screen.Cardio)
+            }
+        }
+    }
+
+    /** Verbindet die Aufzeichnung mit dem laufenden Training oder beendet sie. */
+    private fun follow(live: LiveActivity?) {
+        val app = getApplication<Application>()
+        if (live == null || !data.activity(live.activity).gps) {
+            TrackService.stop(app)
+            Tracker.forget()
+            return
+        }
+        Tracker.open(app, live)
+        if (live.pausedAt != null) Tracker.split()
+        TrackService.start(app)
+    }
+
+    /** Nach einem Absturz oder einer neuen Erlaubnis geht die Aufzeichnung weiter, sobald die App sichtbar ist. */
+    fun resumeTracking() {
+        running.live?.let(::follow)
+    }
+
+    fun kcal(l: LiveActivity, seconds: Long, track: TrackView): Int? {
+        val a = data.activity(l.activity)
+        val km = if (a.template == Template.BAHNEN) l.laps * l.laneM / 1000.0 else track.meters / 1000
+        return ActivityKcal.of(
+            a, data.bodyKg, seconds, l.intensity, km, track.ascent.roundToInt(), l.packKg,
+            track.downhillSec.takeIf { track.points.size > 1 },
+        )
+    }
+
+    fun finishLive(save: Boolean) {
+        val l = running.live ?: return
+        val a = data.activity(l.activity)
+        val seconds = l.elapsedMs(now()) / 1000
+        val track = if (a.gps) Tracker.view else TrackView()
+        val moved = track.points.size > 1
+        val lanes = l.laps.takeIf { a.template == Template.BAHNEN && it > 0 }
+        val session = Session(
+            kind = kind(a),
+            title = title(a),
+            startedAt = l.startedAt,
+            durationSec = seconds,
+            distanceKm = lanes?.let { it * l.laneM / 1000.0 } ?: (track.meters / 1000).takeIf { moved && it >= 0.05 },
+            kcal = kcal(l, seconds, track),
+            activity = a.id,
+            intensity = l.intensity,
+            ascentM = track.ascent.roundToInt().takeIf { moved && track.alt != null },
+            descentM = track.descent.roundToInt().takeIf { moved && track.alt != null },
+            maxAltM = track.maxAlt?.roundToInt()?.takeIf { moved },
+            packKg = l.packKg.takeIf { it > 0 },
+            laneM = l.laneM.takeIf { lanes != null },
+            laps = lanes,
+            climbs = l.climbs,
+            track = if (moved) TrackCode.encode(track.points) else null,
+            downhillSec = track.downhillSec.takeIf { moved && a.id in Activities.DOWNHILL },
+        )
+        if (save) update { it.copy(sessions = it.sessions + session) }
+        storeRunning(running.copy(live = null))
+        Tracker.close(getApplication(), l.id)
+        if (save) replace(Screen.Summary(session.id, emptyList(), null)) else tab(Screen.Training)
+    }
+
+    /** Läufe und Intervalle behalten ihre Art von früher, damit alle Auswertungen sie kennen. */
+    private fun kind(a: Activity) = when {
+        a.id == Activities.RUN -> SessionKind.LAUF
+        a.template == Template.INTERVALLE -> SessionKind.HIIT
+        else -> SessionKind.SPORT
+    }
+
+    private fun title(a: Activity) = if (a.id == Activities.RUN) "Lauf" else a.name
+
+    /** Nachgetragene Einheit speichern oder eine selbst erfasste ändern. */
+    fun saveEntry(entry: Session, activity: Activity): Session {
+        val old = data.sessions.firstOrNull { it.id == entry.id }
+        val same = old != null && Activities.of(old).id == activity.id
+        val saved = calculate(
+            entry.copy(
+                kind = if (same) old.kind else kind(activity),
+                title = if (same) old.title else title(activity),
+                activity = activity.id,
+                byHand = old?.byHand ?: true,
+            ),
+        )
+        update { d -> d.copy(sessions = d.sessions.filter { it.id != saved.id } + saved) }
+        return saved
+    }
+
+    fun setIntensity(id: String, intensity: Intensity) = update { d ->
+        d.copy(sessions = d.sessions.map { if (it.id == id) calculate(it.copy(intensity = intensity)) else it })
+    }
+
+    /** Von Hand eingetragene und gemessene Kalorien bleiben, alles andere wird neu gerechnet. */
+    private fun calculate(s: Session): Session {
+        if (s.ownKcal || s.source != Source.MANUELL) return s
+        val kcal = ActivityKcal.of(
+            Activities.of(s), data.bodyKg, s.durationSec, s.intensity ?: Intensity.MITTEL, s.distanceKm, s.ascentM, s.packKg ?: 0.0, s.downhillSec,
+        )
+        return s.copy(kcal = kcal)
     }
 
     // ---- Übungen und Körper ----
@@ -1532,7 +1733,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val oldRunning = running
         RestAlarm.cancel(getApplication())
         update { CycleStats.remember(backup.data, LocalDate.now()) }
-        storeRunning(backup.running.copy(session = backup.running.session?.copy(restEndsAt = null, restStartedAt = null, warmup = null)))
+        // Der aufgezeichnete Weg eines laufenden Trainings steht nicht in der Sicherung.
+        storeRunning(backup.running.copy(live = null, session = backup.running.session?.copy(restEndsAt = null, restStartedAt = null, warmup = null)))
         tab(Screen.Training)
         message = Message("Alles übernommen", "Rückgängig") {
             update { oldData }

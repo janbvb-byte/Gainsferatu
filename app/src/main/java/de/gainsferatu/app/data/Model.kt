@@ -213,6 +213,9 @@ enum class SessionKind {
 
     /** Training, das nur die Uhr aufgezeichnet hat. Es hat keine Sätze und zählt deshalb nicht für Steigerung und Deload. */
     UHR,
+
+    /** Selbst aufgezeichnet oder nachgetragen, alles außer Sätzen, HIIT und Laufen. Die Art steht in [Session.activity]. */
+    SPORT,
 }
 
 @Serializable
@@ -240,6 +243,23 @@ data class Session(
     val warmupSec: Int = 0,
     val warmupKind: WarmupKind? = null,
     val feedback: Feedback? = null,
+    /** Trainingsart aus [Activities]. Null bei alten Einheiten und solchen von der Uhr, dann zählen [kind] und [title]. */
+    val activity: String? = null,
+    val intensity: Intensity? = null,
+    /** Kalorien von Hand eingetragen. Dann ersetzt sie weder die Rechnung noch die Uhr. */
+    val ownKcal: Boolean = false,
+    val byHand: Boolean = false,
+    val ascentM: Int? = null,
+    val descentM: Int? = null,
+    val maxAltM: Int? = null,
+    val packKg: Double? = null,
+    val laneM: Int? = null,
+    val laps: Int? = null,
+    val climbs: List<Climb> = emptyList(),
+    /** Der Weg, siehe TrackCode. */
+    val track: String? = null,
+    val downhillSec: Long? = null,
+    val note: String = "",
 )
 
 @Serializable
@@ -313,6 +333,14 @@ data class Settings(
     val hiitRest: Int = 20,
     val hiitHard: Boolean = false,
     val hiitExercises: List<String> = listOf("burpees", "kniebeugensprung", "bergsteiger", "liegestuetz"),
+    /** Trainingsart, die der erste Reiter zeigt. */
+    val activity: String = Activities.STRENGTH,
+    /** Die Statistik zeigt alle Trainings statt der Kraftwerte. */
+    val statActivity: Boolean = false,
+    /** Klettern am Seil nach der französischen Skala statt UIAA. */
+    val frenchGrades: Boolean = false,
+    val laneM: Int = 25,
+    val packKg: Double = 0.0,
 )
 
 @Serializable
@@ -332,6 +360,7 @@ data class AppData(
     val cycles: List<Cycle> = emptyList(),
     /** Einheit, deren Abschluss noch offen ist. So kommen die Fragen auch, wenn auf der Uhr abgeschlossen wurde. */
     val openSummary: String? = null,
+    val customActivities: List<CustomActivity> = emptyList(),
 ) {
     val standardPlan: Plan? get() = plans.firstOrNull { it.id == standardPlanId } ?: plans.firstOrNull()
     val bodyKg: Double? get() = measurements.filter { it.kg != null }.maxByOrNull { it.at }?.kg
@@ -340,6 +369,9 @@ data class AppData(
         customExercises.firstOrNull { it.id == id }
             ?: Catalog.byId[id]
             ?: Exercise(id, "Unbekannte Übung", Equipment.GERAET, listOf(Muscle.BRUST))
+
+    fun activity(id: String): Activity =
+        Activities.byId[id] ?: customActivities.firstOrNull { it.id == id }?.let(Activities::of) ?: Activities.byId.getValue(Activities.STRENGTH)
 
     /** Der Ort, an dem ein Trainingstag laut Plan stattfindet. */
     fun planPlace(plan: Plan, day: PlanDay? = null): Place =
@@ -483,13 +515,16 @@ data class HiitRun(
     val exercises: List<String>,
     val pausedAt: Long? = null,
     val pausedTotal: Long = 0,
+    val activity: String = Activities.HIIT,
 ) {
     fun elapsedMs(now: Long): Long = ((pausedAt ?: now) - startedAt - pausedTotal).coerceAtLeast(0)
 }
 
 /** Alles, was gerade läuft. Liegt in einer eigenen kleinen Datei und wird nach jedem Satz gesichert. */
 @Serializable
-data class Running(val session: ActiveSession? = null, val hiit: HiitRun? = null)
+data class Running(val session: ActiveSession? = null, val hiit: HiitRun? = null, val live: LiveActivity? = null) {
+    val any: Boolean get() = session != null || hiit != null || live != null
+}
 
 /** Inhalt der Umzugsdatei: Pläne, Verlauf, Übungen, Körperdaten, Einstellungen und laufende Einheit. */
 @Serializable
@@ -502,6 +537,6 @@ data class Backup(
 ) {
     companion object {
         const val APP = "gainsferatu"
-        const val VERSION = 8
+        const val VERSION = 9
     }
 }

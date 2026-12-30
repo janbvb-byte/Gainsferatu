@@ -38,7 +38,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import de.gainsferatu.app.AppViewModel
 import de.gainsferatu.app.Message
+import de.gainsferatu.app.data.Activities
 import de.gainsferatu.app.data.AppData
+import de.gainsferatu.app.data.Intensity
+import de.gainsferatu.app.domain.HealthMerge
+import de.gainsferatu.app.domain.TrackCode
 import de.gainsferatu.app.data.Effort
 import de.gainsferatu.app.data.Energy
 import de.gainsferatu.app.data.Feedback
@@ -63,7 +67,8 @@ private fun details(s: Session): String = listOfNotNull(
     if (s.skipped) "ausgelassen" else "${(s.durationSec + 30) / 60} min",
     if (s.deload) "Deload" else null,
     s.distanceKm?.let { "${kgText(it)} km" },
-    s.kcal?.let { if (s.source == Source.MANUELL) "ca. $it kcal" else "$it kcal" },
+    s.kcal?.let { if (s.source == Source.MANUELL && !s.ownKcal) "ca. $it kcal" else "$it kcal" },
+    if (s.byHand) "nachgetragen" else null,
     if (s.source == Source.MANUELL) null else s.source.label,
 ).joinToString(", ")
 
@@ -71,15 +76,24 @@ private fun details(s: Session): String = listOfNotNull(
 @Composable
 private fun SessionFacts(vm: AppViewModel, s: Session) = Card(gap = 20.dp) {
     val sets = s.exercises.sumOf { e -> e.sets.count { it.kind != SetKind.AUFWAERMEN } }
+    val a = Activities.of(s)
     val facts = listOfNotNull(
         clock(s.durationSec) to "Dauer",
         if (s.kind == SessionKind.KRAFT) "$sets" to (if (sets == 1) "Satz" else "Sätze") else null,
         if (s.kind == SessionKind.KRAFT) "${thousands(TrainingStats.moved(vm.data, s))} kg" to "Bewegt" else null,
         if (s.warmupSec >= 60) clock(s.warmupSec.toLong()) to "Aufgewärmt" + s.warmupKind?.let { ", ${it.label}" }.orEmpty() else null,
         s.distanceKm?.let { "${kgText(it)} km" to "Strecke" },
-        s.distanceKm?.takeIf { it > 0 }?.let { clock((s.durationSec / it).toLong()) to "min je km" },
+        s.distanceKm?.takeIf { it > 0 && s.durationSec > 0 }?.let { if (a.pace) clock((s.durationSec / it).toLong()) to "min je km" else "${oneDigit(it / s.durationSec * 3600)} km/h" to "Tempo" },
+        s.ascentM?.let { "${thousands(it)} m" to "Anstieg" },
+        s.descentM?.let { "${thousands(it)} m" to "Abstieg" },
+        s.maxAltM?.let { "${thousands(it)} m" to "Höchster Punkt" },
+        s.laps?.let { "$it" to (if (it == 1) "Bahn" else "Bahnen") + s.laneM?.let { m -> " zu $m m" }.orEmpty() },
+        if (s.climbs.isNotEmpty()) "${s.climbs.count { it.done }}" to "Geschafft" else null,
+        if (s.climbs.isNotEmpty()) "${s.climbs.sumOf { it.tries }}" to "Versuche" else null,
+        Activities.hardest(a.id, s.climbs)?.let { it to "Schwerster Grad" },
+        s.packKg?.let { "${kgText(it)} kg" to "Rucksack" },
         s.rounds?.let { "$it" to (if (it == 1) "Runde" else "Runden") },
-        s.kcal?.let { "${thousands(it)} kcal" to (if (s.source == Source.MANUELL) "Verbraucht, geschätzt" else "Verbraucht, ${s.source.label}") },
+        s.kcal?.let { "${thousands(it)} kcal" to (if (s.ownKcal) "Verbraucht" else if (s.source == Source.MANUELL) "Verbraucht, geschätzt" else "Verbraucht, ${s.source.label}") },
         s.avgPulse?.let { "$it" to "Puls im Schnitt" },
         s.maxPulse?.let { "$it" to "Höchster Puls" },
     )
@@ -91,6 +105,31 @@ private fun SessionFacts(vm: AppViewModel, s: Session) = Card(gap = 20.dp) {
     }
 }
 
+/** Sätze ändert man nicht hier, und Werte der Uhr kämen beim nächsten Abgleich zurück. */
+private fun changeable(s: Session) = !s.skipped && s.kind != SessionKind.KRAFT && !s.id.startsWith(HealthMerge.PREFIX)
+
+/** Weg und Höhenprofil, falls aufgezeichnet. */
+@Composable
+private fun TrackCard(s: Session) {
+    val points = remember(s.track) { s.track?.let(TrackCode::decode).orEmpty() }
+    if (points.size < 2) return
+    Card(gap = 16.dp) {
+        TrackLine(points)
+        AltitudeProfile(points)
+    }
+}
+
+@Composable
+private fun SessionExtras(s: Session) {
+    if (s.climbs.isNotEmpty()) ClimbList(s.climbs)
+    if (s.note.isNotBlank()) {
+        Card(gap = 6.dp) {
+            Heading("Notiz")
+            T(s.note)
+        }
+    }
+}
+
 @Composable
 fun SessionInfoScreen(vm: AppViewModel, id: String) {
     val s = vm.data.sessions.firstOrNull { it.id == id } ?: return
@@ -98,15 +137,20 @@ fun SessionInfoScreen(vm: AppViewModel, id: String) {
         s.title,
         onBack = { vm.back() },
         action = {
-            IconButton(Icons.TRASH, "Einheit löschen") {
-                vm.back()
-                vm.deleteSession(id)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (changeable(s)) IconButton(Icons.EDIT, "Einheit ändern") { vm.open(Screen.Entry(Activities.of(s).id, s.id)) }
+                IconButton(Icons.TRASH, "Einheit löschen") {
+                    vm.back()
+                    vm.deleteSession(id)
+                }
             }
         },
     ) {
         T(details(s), color = C.Leise)
         if (s.skipped) return@Page
+        TrackCard(s)
         SessionFacts(vm, s)
+        SessionExtras(s)
         s.exercises.forEach { log ->
             val exercise = vm.data.exercise(log.exerciseId)
             Card(onClick = { vm.open(Screen.ExerciseInfo(exercise.id, history = true)) }) {
@@ -127,7 +171,17 @@ fun SummaryScreen(vm: AppViewModel, screen: Screen.Summary) {
                 Title("Geschafft!")
                 T("${s.title}, ${dayText(s.startedAt)}", size = 15.sp, color = C.Leise)
             }
+            TrackCard(s)
             SessionFacts(vm, s)
+            SessionExtras(s)
+            val a = Activities.of(s)
+            if (s.activity != null && s.kind != SessionKind.HIIT && a.met.distinct().size > 1) {
+                Card(gap = 12.dp) {
+                    CardHead("Wie war’s?", "optional", next = false)
+                    Segmented(Intensity.entries.map { it.label }, (s.intensity ?: Intensity.MITTEL).ordinal, background = C.Nacht) { vm.setIntensity(s.id, Intensity.entries[it]) }
+                }
+            }
+            if (changeable(s)) SmallButton("Angaben ergänzen", Modifier.fillMaxWidth(), Icons.EDIT) { vm.open(Screen.Entry(a.id, s.id)) }
             if (s.kcal == null) T("Für die Kalorien fehlt dein Körpergewicht. Trag es im Bereich Körper ein.", size = 15.sp, color = C.Leise)
             if (screen.records.isNotEmpty()) {
                 Tip {

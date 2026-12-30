@@ -9,6 +9,15 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- Schwebender Timer während der Pause. Erlauben muss man ihn selbst. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- Weg und Höhe beim Wandern, Laufen und so weiter. Alles bleibt auf dem Handy. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-feature
+        android:name="android.hardware.location.gps"
+        android:required="false" />
     <!-- Nur für den Plan-Import per Link. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
@@ -89,6 +98,11 @@
         <receiver
             android:name=".RestAlarmReceiver"
             android:exported="false" />
+
+        <service
+            android:name=".TrackService"
+            android:exported="false"
+            android:foregroundServiceType="location" />
 
         <!-- Eingaben von der Uhr. Google Play-Dienste stellen sie nur von der eigenen Uhr-App zu. -->
         <service

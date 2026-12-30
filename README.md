@@ -1,6 +1,6 @@
 # Gainsferatu
 
-Android-App für Krafttraining in Zyklen mit Deload, Ausdauer und Körperdaten. Alle Daten liegen auf dem Gerät. Ins Internet geht
+Android-App für Krafttraining in Zyklen mit Deload, rund 60 weitere Trainingsarten und Körperdaten. Alle Daten liegen auf dem Gerät. Ins Internet geht
 die App nur, um einen geteilten Plan von Alpha Progression zu laden.
 
 ## Bauen und testen
@@ -47,6 +47,9 @@ Der `versionCode` der Handy-App muss immer höher sein als der der Uhr-App, sons
 - `domain/WeekAdvice.kt`: Empfehlungen für die nächste Woche
 - `health/`, `domain/HealthMerge.kt`: Daten der Uhr aus Health Connect lesen und zusammenführen
 - `domain/TrainingStats.kt`, `CycleStats.kt`: Verläufe, Muskelsätze, Bestwerte, Karten und Zyklen für die Seite Statistik
+- `data/Activities.kt`: Katalog aller Trainingsarten mit Vorlage und MET-Werten (Compendium of Physical Activities 2024). Eine neue Art ist eine Zeile darin.
+- `domain/ActivityKcal.kt`, `ActivityStats.kt`: Kalorien je Art, Statistik über alle Trainings
+- `domain/Track.kt`, `Tracker.kt`: Weg, Tempo und Höhe aus GPS und Luftdruck, Vordergrunddienst für die Aufzeichnung
 - `domain/BodyStats.kt`: Verbrauch aufteilen, Gewichtstrend, Wochenziele und Schlaf für die Seite Körper
 - `ui/`: Bildschirme in Jetpack Compose
 - `RestAlarm.kt`: Pausenwecker über den AlarmManager

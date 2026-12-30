@@ -1,11 +1,14 @@
 package de.gainsferatu.app.domain
 
+import de.gainsferatu.app.data.Activities
+import de.gainsferatu.app.data.Activity
 import de.gainsferatu.app.data.AppData
 import de.gainsferatu.app.data.CoachLevel
 import de.gainsferatu.app.data.DayStat
+import de.gainsferatu.app.data.Intensity
 import de.gainsferatu.app.data.Measurement
 import de.gainsferatu.app.data.Session
-import de.gainsferatu.app.data.SessionKind
+import de.gainsferatu.app.data.Template
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.math.roundToInt
@@ -109,7 +112,7 @@ object EnergyStats {
 }
 
 /** Sportart für Symbole, Filter und Ziele. [label] steht in der App. */
-data class Sport(val group: Group, val label: String) {
+data class Sport(val group: Group, val label: String, val activity: Activity) {
     enum class Group { KRAFT, HIIT, LAUFEN, ANDERE }
 }
 
@@ -117,14 +120,13 @@ object SportStats {
     const val ENDURANCE_GOAL = 150
     const val STRENGTH_GOAL = 2
 
-    private val strength = setOf("Krafttraining", "Eigengewichtstraining")
-    private val calm = setOf("Yoga", "Pilates", "Dehnen", "Golf")
+    fun sport(s: Session): Sport = sport(Activities.of(s))
 
-    fun sport(s: Session): Sport = when {
-        s.kind == SessionKind.KRAFT || s.title in strength -> Sport(Sport.Group.KRAFT, "Kraft")
-        s.kind == SessionKind.LAUF -> Sport(Sport.Group.LAUFEN, "Laufen")
-        s.kind == SessionKind.HIIT || s.title.contains("HIIT", ignoreCase = true) || s.title == "Zirkeltraining" -> Sport(Sport.Group.HIIT, s.title)
-        else -> Sport(Sport.Group.ANDERE, s.title)
+    fun sport(a: Activity): Sport = when {
+        a.template == Template.KRAFT -> Sport(Sport.Group.KRAFT, a.name, a)
+        a.id == Activities.RUN -> Sport(Sport.Group.LAUFEN, a.name, a)
+        a.template == Template.INTERVALLE -> Sport(Sport.Group.HIIT, a.name, a)
+        else -> Sport(Sport.Group.ANDERE, a.name, a)
     }
 
     /** Einheiten der letzten [days] Tage, heute zählt mit. */
@@ -133,17 +135,14 @@ object SportStats {
         return data.sessions.filter { !it.skipped && Rules.date(it.startedAt) >= first }.sortedByDescending { it.startedAt }
     }
 
-    /** Ausdauerminuten nach der Empfehlung der WHO. Anstrengende Minuten zählen doppelt. */
-    fun enduranceMinutes(sessions: List<Session>): Int = (
-        sessions.sumOf { s ->
-            val sport = sport(s)
-            when {
-                sport.group == Sport.Group.KRAFT || s.title in calm -> 0L
-                sport.group == Sport.Group.HIIT -> 2 * s.durationSec
-                else -> s.durationSec
-            }
-        } / 60
-        ).toInt()
+    /** Ausdauerminuten nach der Empfehlung der WHO: ab 6 MET zählt doppelt, ab 3 einfach, darunter und Kraft gar nicht. */
+    fun enduranceMinutes(sessions: List<Session>): Int = (sessions.sumOf { effort(it) * it.durationSec } / 60).toInt()
+
+    private fun effort(s: Session): Long {
+        val a = Activities.of(s)
+        val met = a.met(s.intensity ?: Intensity.MITTEL)
+        return if (a.template == Template.KRAFT || met < 3) 0 else if (met < 6) 1 else 2
+    }
 
     fun strengthDays(sessions: List<Session>): Int =
         sessions.filter { sport(it).group == Sport.Group.KRAFT }.map { Rules.date(it.startedAt) }.distinct().size
@@ -213,7 +212,7 @@ object BodyTip {
             fat <= -0.3 && muscle >= 0.1 -> "Weniger Fett, mehr Muskeln." to "Genau so weiter."
             strong && missing <= 0 -> "Kraft und Ausdauer: beide Ziele geschafft." to "Jetzt gut schlafen, dann wächst du."
             fat <= -0.3 -> "Dein Fettanteil sinkt." to "Trainier weiter schwer, dann bleiben die Muskeln."
-            strong -> "Die Kraft sitzt." to "Für die Ausdauer fehlen noch $missing Minuten. HIIT zählt doppelt."
+            strong -> "Die Kraft sitzt." to "Für die Ausdauer fehlen noch $missing Minuten. Anstrengendes zählt doppelt."
             else -> null
         }
     }

@@ -7,38 +7,42 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Looper
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModelProvider
+import de.gainsferatu.app.data.Activities
 import de.gainsferatu.app.data.AppData
-import de.gainsferatu.app.data.StatSpan
-import de.gainsferatu.app.data.Metric
-import de.gainsferatu.app.data.CycleDay
-import de.gainsferatu.app.data.Cycle
-import de.gainsferatu.app.data.CardKind
 import de.gainsferatu.app.data.Backup
 import de.gainsferatu.app.data.BackupCodec
+import de.gainsferatu.app.data.CardKind
+import de.gainsferatu.app.data.Climb
 import de.gainsferatu.app.data.CoachLevel
+import de.gainsferatu.app.data.Cycle
+import de.gainsferatu.app.data.CycleDay
 import de.gainsferatu.app.data.DayStat
 import de.gainsferatu.app.data.Equipment
 import de.gainsferatu.app.data.Exercise
 import de.gainsferatu.app.data.Gear
+import de.gainsferatu.app.data.Intensity
 import de.gainsferatu.app.data.LoggedExercise
 import de.gainsferatu.app.data.LoggedSet
 import de.gainsferatu.app.data.Measurement
+import de.gainsferatu.app.data.Metric
 import de.gainsferatu.app.data.Muscle
 import de.gainsferatu.app.data.Place
 import de.gainsferatu.app.data.Plan
@@ -46,17 +50,21 @@ import de.gainsferatu.app.data.PlanDay
 import de.gainsferatu.app.data.PlanItem
 import de.gainsferatu.app.data.SayKind
 import de.gainsferatu.app.data.Session
+import de.gainsferatu.app.data.SessionKind
 import de.gainsferatu.app.data.SetKind
 import de.gainsferatu.app.data.SetState
 import de.gainsferatu.app.data.Source
 import de.gainsferatu.app.data.StarterPlans
+import de.gainsferatu.app.data.StatSpan
 import de.gainsferatu.app.data.Store
 import de.gainsferatu.app.data.Today
 import de.gainsferatu.app.domain.BodyValue
+import de.gainsferatu.app.domain.Fix
 import de.gainsferatu.app.domain.HealthFeed
 import de.gainsferatu.app.domain.HealthSnapshot
-import de.gainsferatu.app.domain.StepSource
 import de.gainsferatu.app.domain.Rules
+import de.gainsferatu.app.domain.StepSource
+import de.gainsferatu.app.domain.TrackCode
 import de.gainsferatu.app.domain.TrainingStats
 import de.gainsferatu.app.domain.WatchWorkout
 import de.gainsferatu.app.health.HealthGateway
@@ -370,25 +378,23 @@ class AppFlowTest {
         assertTrue(vm.data.measurements.none { it.id == saved.id })
         rule.runOnUiThread { vm.open(Screen.ExerciseEdit()) }
         shot("24-eigene-uebung")
-        rule.runOnUiThread { vm.replace(Screen.Cardio) }
+        rule.runOnUiThread { vm.showActivity("hiit") }
         shot("25-hiit")
-        tap("Laufen")
-        rule.onNodeWithContentDescription("Strecke in km").performTextInput("5,2")
-        rule.onNodeWithContentDescription("Dauer in Minuten").performTextInput("28")
+        rule.runOnUiThread { vm.showActivity("laufen") }
+        tapIcon("Laufen nachtragen")
+        rule.onNodeWithText("Strecke").performScrollTo().performClick()
+        rule.onNodeWithContentDescription("Strecke in km").performTextReplacement("5,2")
+        rule.onNodeWithText("Übernehmen", substring = true).performClick()
         shot("26-lauf")
-        tap("Lauf speichern")
+        tap("Speichern")
         assertEquals(5.2, vm.data.sessions.last().distanceKm!!, 0.0)
         assertEquals(428, vm.data.sessions.last().kcal)
     }
 
     @Test
     fun `HIIT laeuft und speichert`() {
-        rule.mainClock.autoAdvance = false
-        rule.runOnUiThread {
-            vm.open(Screen.Cardio)
-            vm.startHiit()
-        }
-        rule.mainClock.advanceTimeBy(200)
+        rule.runOnUiThread { vm.startHiit() }
+        shot("25b-hiit-laeuft")
         rule.onNodeWithText("Gleich geht es los").assertIsDisplayed()
         val run = vm.running.hiit!!
         fun at(sec: Int) = de.gainsferatu.app.ui.HiitPhase.at(run, run.startedAt + sec * 1000L).let { Triple(it.kind.name, it.round, it.secondsLeft) }
@@ -1590,6 +1596,151 @@ class AppFlowTest {
             assertEquals(if (sound == Sound.PAUSE_ENDE) 4 else 5, played.toSet().size)
             assertTrue(played.zipWithNext().all { (a, b) -> a != b })
         }
+    }
+
+    // ---- Alle Trainingsarten ----
+
+    @Test
+    fun `Training gedrueckt halten waehlt die Art, die Startseite bleibt darauf`() {
+        rule.onAllNodesWithText("Training").onLast().performTouchInput { longClick() }
+        rule.onNodeWithText("Zuletzt").assertIsDisplayed()
+        shot("60-auswahl")
+        rule.onNodeWithContentDescription("Trainingsart suchen").performTextInput("wand")
+        rule.onNodeWithText("Wandern").performScrollTo().performClick()
+        assertEquals("wandern", vm.data.settings.activity)
+        rule.onNodeWithText("Wandern starten").assertIsDisplayed()
+        shot("61-wandern")
+        for (id in listOf("hiit", "yoga", "bouldern", "klettern", "schwimmen", "boxen", "kajak")) {
+            rule.runOnUiThread { vm.showActivity(id) }
+            shot("62-start-$id")
+        }
+        rule.runOnUiThread { vm.chooseActivity() }
+        rule.onNodeWithText("Eigene Art").performScrollTo().performClick()
+        rule.onNodeWithContentDescription("Name").performTextInput("Holz hacken")
+        tap("Hart")
+        shot("63-eigene-art")
+        tap("Anlegen")
+        assertEquals("Holz hacken", vm.data.activity(vm.data.settings.activity).name)
+        rule.onNodeWithText("Holz hacken starten").assertIsDisplayed()
+    }
+
+    @Test
+    fun `Nachtragen braucht nur Art und Dauer`() {
+        rule.runOnUiThread { vm.saveMeasurement(Measurement(at = 1, kg = 80.0)); vm.showActivity("yoga") }
+        tapIcon("Yoga nachtragen")
+        tapIcon("Dauer verringern")
+        shot("64-nachtragen")
+        tap("Speichern")
+        val yoga = vm.data.sessions.last()
+        assertEquals(listOf("yoga", "Yoga", 3300L, true, 198), listOf(yoga.activity, yoga.title, yoga.durationSec, yoga.byHand, yoga.kcal))
+        // Alles Weitere geht auch, und die Kalorien lassen sich überschreiben.
+        rule.runOnUiThread { vm.open(Screen.Entry("wandern")) }
+        rule.onNodeWithText("Wann").performScrollTo().performClick()
+        rule.onNodeWithContentDescription("Datum").performTextReplacement("1.2.2026")
+        rule.onNodeWithContentDescription("Uhrzeit").performTextReplacement("9:30")
+        shot("65-wann")
+        tap("Übernehmen")
+        rule.onNodeWithText("berechnet, antippen zum Ändern").performScrollTo().performClick()
+        rule.onNodeWithContentDescription("Kalorien").performTextReplacement("900")
+        rule.onNodeWithText("Übernehmen", substring = true).performClick()
+        tap("Speichern")
+        val tour = vm.data.sessions.last()
+        assertEquals(900, tour.kcal)
+        assertEquals(LocalDate.of(2026, 2, 1), Rules.date(tour.startedAt))
+        rule.runOnUiThread { vm.setIntensity(tour.id, Intensity.HART) }
+        assertEquals(900, vm.data.sessions.first { it.id == tour.id }.kcal)
+    }
+
+    @Test
+    fun `Wandern zeichnet Weg und Hoehe auf`() {
+        shadowOf(app).grantPermissions(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.POST_NOTIFICATIONS)
+        rule.runOnUiThread { vm.saveMeasurement(Measurement(at = 1, kg = 80.0)); vm.showActivity("wandern") }
+        tap("Wandern starten")
+        assertEquals(Screen.Live, vm.screen)
+        assertEquals(TrackService::class.java.name, shadowOf(app).nextStartedService.component!!.className)
+        val start = vm.running.live!!.startedAt
+        rule.runOnUiThread {
+            repeat(200) { i ->
+                Tracker.add(Fix(start + i * 10_000L, 47.5 + i * 0.0001, 11.0 + kotlin.math.sin(i / 20.0) * 0.004, 900.0, i * 1.0))
+            }
+        }
+        shot("66-wandern-laeuft")
+        rule.onNodeWithText("Höhe").assertExists()
+        // Verkleinern, die Leiste führt zurück, eine andere Art geht solange nicht.
+        tapIcon("Verkleinern")
+        rule.onNodeWithText("Wandern läuft").assertIsDisplayed()
+        rule.runOnUiThread { vm.chooseActivity() }
+        assertNull(vm.picker)
+        shot("67-leiste")
+        tap("Wandern läuft")
+        tap("Beenden")
+        tap("Speichern und beenden")
+        val s = vm.data.sessions.last()
+        assertEquals("wandern", s.activity)
+        assertTrue("${s.distanceKm}", s.distanceKm!! in 2.2..5.0)
+        assertTrue("${s.ascentM}", s.ascentM!! in 190..200)
+        assertTrue(TrackCode.decode(s.track!!).size > 50)
+        assertNull(vm.running.live)
+        shot("68-wandern-fertig")
+        tap("Fertig")
+        assertEquals(Screen.Training, vm.screen)
+    }
+
+    @Test
+    fun `Klettern, Schwimmen und Yoga laufen und speichern`() {
+        rule.runOnUiThread { vm.saveMeasurement(Measurement(at = 1, kg = 80.0)); vm.showActivity("bouldern") }
+        tap("Bouldern starten")
+        tapIcon("Grad erhöhen")
+        tapIcon("Versuche erhöhen")
+        rule.onAllNodesWithText("Geschafft").onLast().performScrollTo().performClick()
+        rule.onNodeWithText("Nicht geschafft").performScrollTo().performClick()
+        shot("69-bouldern")
+        rule.runOnUiThread { vm.finishLive(true) }
+        assertEquals(listOf(2 to true, 1 to false), vm.data.sessions.last().climbs.map { it.tries to it.done })
+        shot("70-bouldern-fertig")
+        rule.runOnUiThread { vm.closeSummary(); vm.showActivity("schwimmen") }
+        tap("Schwimmen starten")
+        tap("+4")
+        tap("+1")
+        shot("71-schwimmen")
+        rule.runOnUiThread { vm.finishLive(true) }
+        assertEquals(0.125, vm.data.sessions.last().distanceKm!!, 1e-9)
+        rule.runOnUiThread { vm.closeSummary(); vm.showActivity("yoga") }
+        tap("Yoga starten")
+        shot("72-yoga")
+        rule.runOnUiThread { vm.toggleLive() }
+        rule.onNodeWithText("Angehalten").assertIsDisplayed()
+        val count = vm.data.sessions.size
+        rule.runOnUiThread { vm.finishLive(false) }
+        assertEquals(count, vm.data.sessions.size)
+    }
+
+    @Test
+    fun `Statistik Aktivitaet zaehlt alles zusammen und jede Art fuer sich`() {
+        val now = System.currentTimeMillis()
+        fun s(id: String, back: Int, min: Int, kcal: Int, km: Double? = null, up: Int? = null) =
+            Session(kind = SessionKind.SPORT, title = Activities.byId.getValue(id).name, startedAt = now - back * Rules.DAY_MS - 3600_000, durationSec = min * 60L, kcal = kcal, activity = id, distanceKm = km, ascentM = up)
+        rule.runOnUiThread {
+            vm.import(Backup(exportedAt = now, data = history().let { d -> d.copy(sessions = d.sessions + listOf(
+                s("wandern", 1, 222, 1247, 12.4, 640), s("wandern", 9, 198, 819, 10.8, 170), s("wandern", 11, 150, 1094).copy(byHand = true),
+                s("bouldern", 3, 90, 700).copy(climbs = listOf(Climb("6B", 2), Climb("6A", 1), Climb("7A", 4, false))), s("yoga", 5, 40, 127),
+            )) }))
+            vm.tab(Screen.Statistics)
+        }
+        tap("Aktivität")
+        rule.onNodeWithText("Alle Trainings").assertIsDisplayed()
+        shot("73-statistik-aktivitaet")
+        rule.onNodeWithText("Bouldern 1×").performScrollTo()
+        shot("74-statistik-arten")
+        rule.onNodeWithText("Wandern 3×").performScrollTo().performClick()
+        assertEquals(Screen.StatActivity("wandern"), vm.screen)
+        shot("75-art")
+        rule.onNodeWithText("Größter Anstieg").performScrollTo().assertIsDisplayed()
+        rule.onAllNodesWithText("nachgetragen", substring = true).onFirst().performScrollTo()
+        shot("76-art-unten")
+        rule.runOnUiThread { vm.back(); vm.open(Screen.StatActivity("bouldern")) }
+        rule.onNodeWithText("Schwerster Grad").performScrollTo().assertIsDisplayed()
+        shot("77-art-bouldern")
     }
 }
 

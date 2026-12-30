@@ -82,15 +82,16 @@ class BodyStatsTest {
     }
 
     @Test
-    fun `Wochenziele zaehlen HIIT doppelt und Kraft nach Tagen`() {
+    fun `Wochenziele zaehlen Anstrengendes doppelt und Kraft nach Tagen`() {
         val week = listOf(
             session(0, 60), session(0, 20), session(2, 60, SessionKind.UHR, "Krafttraining"),
             session(1, 30, SessionKind.LAUF, "Lauf"), session(3, 20, SessionKind.HIIT, "HIIT"),
             session(4, 15, SessionKind.UHR, "Box-HIIT"), session(5, 40, SessionKind.UHR, "Radfahren"), session(5, 40, SessionKind.UHR, "Yoga"),
         )
-        assertEquals(30 + 40 + 30 + 40, SportStats.enduranceMinutes(week))
+        // Ab 6 MET doppelt: Laufen, HIIT und Radfahren. Yoga liegt unter 3 und zählt nicht.
+        assertEquals(60 + 40 + 30 + 80, SportStats.enduranceMinutes(week))
         assertEquals(2, SportStats.strengthDays(week))
-        assertEquals(Sport(Sport.Group.HIIT, "Box-HIIT"), SportStats.sport(week[5]))
+        assertEquals(Sport.Group.HIIT to "Box-HIIT", SportStats.sport(week[5]).let { it.group to it.label })
         assertEquals("Kraft" to 1200, SportStats.kcalBySport(week).first().let { it.first.label to it.second })
         assertEquals(1, SportStats.recent(AppData(sessions = listOf(session(6, 10), session(7, 10))), 7, noon).size)
     }
@@ -149,6 +150,6 @@ class BodyStatsTest {
         val better = listOf(Measurement(at = at(today.minusDays(35), 8), kg = 83.0, fatPct = 18.9, muscleKg = 38.5), Measurement(at = at(today, 8), kg = 82.6, fatPct = 17.8, muscleKg = 38.9))
         assertEquals("Weniger Fett, mehr Muskeln.", BodyTip.of(AppData(measurements = better), noon)!!.first)
         val strong = AppData(measurements = better.drop(1), sessions = listOf(session(0, 60), session(2, 60), session(1, 38, SessionKind.LAUF, "Lauf")))
-        assertTrue("112 Minuten" in BodyTip.of(strong, noon)!!.second)
+        assertTrue("74 Minuten" in BodyTip.of(strong, noon)!!.second)
     }
 }

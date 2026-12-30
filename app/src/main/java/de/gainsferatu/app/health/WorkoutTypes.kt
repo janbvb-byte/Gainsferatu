@@ -26,7 +26,7 @@ object WorkoutTypes {
         R.EXERCISE_TYPE_STAIR_CLIMBING to "Treppensteigen",
         R.EXERCISE_TYPE_STAIR_CLIMBING_MACHINE to "Stepper",
         R.EXERCISE_TYPE_SWIMMING_POOL to "Schwimmen",
-        R.EXERCISE_TYPE_SWIMMING_OPEN_WATER to "Schwimmen",
+        R.EXERCISE_TYPE_SWIMMING_OPEN_WATER to "Freiwasserschwimmen",
         R.EXERCISE_TYPE_YOGA to "Yoga",
         R.EXERCISE_TYPE_PILATES to "Pilates",
         R.EXERCISE_TYPE_STRETCHING to "Dehnen",
@@ -47,6 +47,16 @@ object WorkoutTypes {
         R.EXERCISE_TYPE_SNOWBOARDING to "Snowboard",
         R.EXERCISE_TYPE_ICE_SKATING to "Eislaufen",
         R.EXERCISE_TYPE_SKATING to "Skaten",
+        R.EXERCISE_TYPE_SNOWSHOEING to "Schneeschuhwandern",
+        R.EXERCISE_TYPE_ICE_HOCKEY to "Eishockey",
+        R.EXERCISE_TYPE_ROLLER_HOCKEY to "Hockey",
+        R.EXERCISE_TYPE_FRISBEE_DISC to "Frisbee",
+        R.EXERCISE_TYPE_GYMNASTICS to "Turnen",
+        R.EXERCISE_TYPE_PADDLING to "Kajak",
+        R.EXERCISE_TYPE_SAILING to "Segeln",
+        R.EXERCISE_TYPE_SCUBA_DIVING to "Tauchen",
+        R.EXERCISE_TYPE_SURFING to "Surfen",
+        R.EXERCISE_TYPE_WATER_POLO to "Wasserball",
     )
 
     /** Unbekannte Arten kommen auch mit, mit dem Namen aus der Uhr-App, falls es einen gibt. */

@@ -39,7 +39,15 @@ sealed class Screen(val title: String) {
     data class MaxAttempt(val item: Int) : Screen("Max-Versuch")
     data class Summary(val sessionId: String, val records: List<Record>, val changedDay: PlanDay?) : Screen("Abschluss")
     data class SessionInfo(val sessionId: String) : Screen("Einheit")
-    data object Cardio : Screen("Ausdauer")
+    /** Laufende Intervalle. */
+    data object Cardio : Screen("Intervalle")
+
+    /** Laufendes Training jeder anderen Art. */
+    data object Live : Screen("Training läuft")
+
+    /** Nachtragen oder Ändern einer Einheit. */
+    data class Entry(val activity: String, val sessionId: String? = null) : Screen("Nachtragen")
+    data class StatActivity(val id: String) : Screen("Trainingsart")
     data object Options : Screen("Einstellungen")
     data object Coach : Screen("Gainsferatu")
     data class PlaceEdit(val use: PlaceUse, val dayId: String? = null, val placeId: String? = null) : Screen("Ort")

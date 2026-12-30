@@ -1,5 +1,6 @@
 package de.gainsferatu.app.domain
 
+import de.gainsferatu.app.data.Activities
 import de.gainsferatu.app.data.AppData
 import de.gainsferatu.app.data.DayStat
 import de.gainsferatu.app.data.Measurement
@@ -98,11 +99,14 @@ object HealthMerge {
     private fun sessions(data: AppData, s: HealthSnapshot): List<Session> {
         val kept = data.sessions.filterNot { replaceable(it.id, it.source, it.startedAt, s) }
         val updated = kept.map { own ->
-            if (own.skipped || own.kind == SessionKind.LAUF || own.kind == SessionKind.UHR) return@map own
-            val watch = s.workouts.filter { !it.run }.maxByOrNull { overlap(own, it) }?.takeIf { covers(own, it) } ?: return@map own
+            if (own.skipped || own.id.startsWith(PREFIX)) return@map own
+            // Ein Lauf vor dem Krafttraining gehört nicht zu dessen Werten.
+            val far = Activities.of(own).gps
+            val watch = s.workouts.filter { !it.run || far }.maxByOrNull { overlap(own, it) }?.takeIf { covers(own, it) } ?: return@map own
             own.copy(
-                kcal = watch.kcal ?: own.kcal,
-                source = if (watch.kcal != null) watch.source else own.source,
+                kcal = if (own.ownKcal) own.kcal else watch.kcal ?: own.kcal,
+                source = if (watch.kcal != null && !own.ownKcal) watch.source else own.source,
+                distanceKm = own.distanceKm ?: watch.km?.takeIf { far },
                 avgPulse = watch.avgPulse ?: own.avgPulse,
                 maxPulse = watch.maxPulse ?: own.maxPulse,
             )
@@ -119,7 +123,7 @@ object HealthMerge {
                 startedAt = w.start,
                 durationSec = (w.end - w.start) / 1000,
                 distanceKm = w.km,
-                kcal = w.kcal ?: w.km?.takeIf { w.run }?.let { Rules.runKcal(data.bodyKg, it) },
+                kcal = w.kcal ?: ActivityKcal.of(Activities.titled(w.title), data.bodyKg, (w.end - w.start) / 1000, km = w.km),
                 source = w.source,
                 avgPulse = w.avgPulse,
                 maxPulse = w.maxPulse,
@@ -131,11 +135,12 @@ object HealthMerge {
     private fun overlap(own: Session, w: WatchWorkout): Long =
         (minOf(own.startedAt + own.durationSec * 1000, w.end) - maxOf(own.startedAt, w.start)).coerceAtLeast(0)
 
-    /** Läufe gelten schon bei kurzer Überschneidung als gleich, alles andere, wenn das kürzere zur Hälfte im längeren liegt. */
+    /** Läufe, Touren und Ähnliches derselben Art gelten schon bei kurzer Überschneidung als gleich, alles andere, wenn das kürzere zur Hälfte im längeren liegt. */
     private fun same(own: Session, w: WatchWorkout): Boolean {
         val common = overlap(own, w)
         if (common <= 0) return false
-        return (own.kind == SessionKind.LAUF && w.run) || common * 2 >= minOf(own.durationSec * 1000, w.end - w.start)
+        val alike = Activities.of(own).let { it.gps && it.id == Activities.titled(w.title).id }
+        return alike || common * 2 >= minOf(own.durationSec * 1000, w.end - w.start)
     }
 
     private fun covers(own: Session, w: WatchWorkout): Boolean = own.durationSec > 0 && overlap(own, w) >= own.durationSec * 500

@@ -28,18 +28,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import de.gainsferatu.app.AppViewModel
+import de.gainsferatu.app.data.Activities
 import de.gainsferatu.app.data.Session
 import de.gainsferatu.app.domain.Rules
 import de.gainsferatu.app.domain.Sport
 import de.gainsferatu.app.domain.SportStats
 import java.time.LocalDate
 
-internal fun sportIcon(sport: Sport): String = when (sport.group) {
-    Sport.Group.KRAFT -> Icons.DUMBBELL
-    Sport.Group.HIIT -> Icons.BOLT
-    Sport.Group.LAUFEN -> Icons.RUNNER
-    Sport.Group.ANDERE -> Icons.PULSE
-}
+internal fun sportIcon(sport: Sport): String = activityIcon(sport.activity)
 
 /** Filter: HIIT-Arten zusammen, alles andere einzeln. */
 private fun filterName(s: Session): String = SportStats.sport(s).let { if (it.group == Sport.Group.HIIT) "HIIT" else it.label }
@@ -60,7 +56,7 @@ fun SportScreen(vm: AppViewModel) {
     Page(
         "Sport",
         onBack = { vm.back() },
-        action = { IconButton(Icons.PLUS, "Einheit nachtragen") { vm.open(Screen.Cardio) } },
+        action = { IconButton(Icons.PLUS, "Einheit nachtragen") { vm.open(Screen.Entry(vm.data.settings.activity)) } },
         gap = 16.dp,
     ) {
         if (names.size > 1) {
@@ -160,6 +156,7 @@ internal fun SessionRow(s: Session, onClick: () -> Unit) = Row(
     Alignment.CenterVertically,
 ) {
     val km = s.distanceKm?.takeIf { it > 0 }
+    val a = Activities.of(s)
     Box(Modifier.size(44.dp).background(LocalButtonColor.current, RoundedCornerShape(12.dp)), Alignment.Center) {
         LineIcon(sportIcon(SportStats.sport(s)), 20.dp, if (s.skipped) C.Leise else C.Text)
     }
@@ -170,7 +167,8 @@ internal fun SessionRow(s: Session, onClick: () -> Unit) = Row(
                 nearDay(Rules.date(s.startedAt)),
                 if (s.skipped) "ausgelassen" else duration(s.durationSec),
                 if (s.deload) "Deload" else null,
-                if (km != null) "${clock((s.durationSec / km).toLong())} /km".replace(" ", "\u00A0").replace("/", "/\u2060") else s.avgPulse?.let { "Puls\u00A0$it" },
+                if (km != null && s.durationSec > 0) speedText(a, km, s.durationSec).let { (v, u) -> "$v\u00A0${u.replace("/", "/\u2060")}" } else s.avgPulse?.let { "Puls\u00A0$it" },
+                if (s.byHand) "nachgetragen" else null,
             ).joinToString(", "),
             size = 14.sp, color = C.Leise,
         )
