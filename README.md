@@ -51,6 +51,8 @@ Der `versionCode` der Handy-App muss immer höher sein als der der Uhr-App, sons
 - `domain/ActivityKcal.kt`, `ActivityStats.kt`: Kalorien je Art, Statistik über alle Trainings
 - `domain/Track.kt`, `Tracker.kt`: Weg, Tempo und Höhe aus GPS und Luftdruck, Vordergrunddienst für die Aufzeichnung
 - `domain/BodyStats.kt`: Verbrauch aufteilen, Gewichtstrend, Wochenziele und Schlaf für die Seite Körper
+- `PlanProvider.kt`, `domain/PlanShare.kt`: Trainingsplan samt Deload für die Ernährungs-App Nomnomicron, nur zum Lesen und nur für
+  Apps mit demselben Schlüssel. Das Format wird nur ergänzt, nie umbenannt.
 - `ui/`: Bildschirme in Jetpack Compose
 - `RestAlarm.kt`: Pausenwecker über den AlarmManager
 - `Sounds.kt`: Töne aus `res/raw`, je Anlass zufällig einer (`wecker_*` am Pausenende, `lob_*` bei einer Steigerung)

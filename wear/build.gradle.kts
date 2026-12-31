@@ -15,8 +15,8 @@ android {
         minSdk = 30
         targetSdk = 36
         // Muss unter der Nummer von :app bleiben, siehe dort.
-        versionCode = 24
-        versionName = "1.4.0"
+        versionCode = 25
+        versionName = "1.4.1"
     }
 
     signingConfigs {
