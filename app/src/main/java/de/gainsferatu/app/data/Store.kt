@@ -17,7 +17,7 @@ val AppJson = Json {
 class Store(private val dir: File) {
     private val dataFile = File(dir, "daten.json")
     private val runningFile = File(dir, "laufend.json")
-    private val writer = Executors.newSingleThreadExecutor()
+    private val writer by lazy { Executors.newSingleThreadExecutor() }
 
     /** Wahr, wenn eine vorhandene Datei nicht lesbar war. Sie bleibt als Kopie erhalten. */
     var damaged = false
@@ -26,6 +26,11 @@ class Store(private val dir: File) {
     fun loadData(): AppData? = load(dataFile, AppData.serializer())
 
     fun loadRunning(): Running = load(runningFile, Running.serializer()) ?: Running()
+
+    /** Nur lesen, für den [de.gainsferatu.app.PlanProvider]. Eine unlesbare Datei gilt als leer und bleibt unangetastet. */
+    fun peekData(): AppData? = peek(dataFile, AppData.serializer())
+
+    fun peekRunning(): Running = peek(runningFile, Running.serializer()) ?: Running()
 
     fun saveData(data: AppData) = save(dataFile, AppData.serializer(), data)
 
@@ -37,11 +42,7 @@ class Store(private val dir: File) {
     }
 
     private fun <T> load(file: File, serializer: DeserializationStrategy<T>): T? {
-        val text = try {
-            AtomicFile(file).readFully().decodeToString()
-        } catch (_: java.io.FileNotFoundException) {
-            return null
-        }
+        val text = text(file) ?: return null
         return try {
             AppJson.decodeFromString(serializer, text)
         } catch (_: IllegalArgumentException) {
@@ -51,18 +52,40 @@ class Store(private val dir: File) {
         }
     }
 
+    private fun <T> peek(file: File, serializer: DeserializationStrategy<T>): T? = try {
+        text(file)?.let { AppJson.decodeFromString(serializer, it) }
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+
+    private fun text(file: File): String? = synchronized(lock) {
+        try {
+            AtomicFile(file).readFully().decodeToString()
+        } catch (_: java.io.FileNotFoundException) {
+            null
+        }
+    }
+
     private fun <T> save(file: File, serializer: SerializationStrategy<T>, value: T) {
         writer.execute {
-            val atomic = AtomicFile(file)
-            val out = atomic.startWrite()
-            try {
-                out.write(AppJson.encodeToString(serializer, value).encodeToByteArray())
-                atomic.finishWrite(out)
-            } catch (e: Exception) {
-                atomic.failWrite(out)
-                throw e
+            val bytes = AppJson.encodeToString(serializer, value).encodeToByteArray()
+            synchronized(lock) {
+                val atomic = AtomicFile(file)
+                val out = atomic.startWrite()
+                try {
+                    out.write(bytes)
+                    atomic.finishWrite(out)
+                } catch (e: Exception) {
+                    atomic.failWrite(out)
+                    throw e
+                }
             }
         }
+    }
+
+    private companion object {
+        /** Gilt für alle Stores der App: Lesen mitten im Schreiben würde die neue Datei verwerfen. */
+        val lock = Any()
     }
 }
 
