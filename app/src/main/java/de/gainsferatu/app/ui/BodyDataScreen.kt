@@ -67,6 +67,7 @@ enum class BodyMetric(
     GEWICHT("Gewicht", "kg", Icons.BODY, 0.1, 500.0, { it.kg }, { m, v -> m.copy(kg = v) }),
     MUSKELN("Muskeln", "kg", Icons.BODY, 0.1, 200.0, { it.muscleKg }, { m, v -> m.copy(muscleKg = v) }),
     FETT("Fett", "%", Icons.FLAME, 0.1, 100.0, { it.fatPct }, { m, v -> m.copy(fatPct = v) }),
+    WASSER("Wasser", "%", Icons.BODY, 0.1, 100.0, { it.waterPct }, { m, v -> m.copy(waterPct = v) }),
     BAUCH("Bauch", "cm", Icons.TAPE, 0.5, 300.0, { it.belly }, { m, v -> m.copy(belly = v) }),
     BRUST("Brust", "cm", Icons.TAPE, 0.5, 300.0, { it.chest }, { m, v -> m.copy(chest = v) }),
     OBERARM("Oberarm", "cm", Icons.TAPE, 0.5, 100.0, { it.arm }, { m, v -> m.copy(arm = v) }),
@@ -88,6 +89,11 @@ fun BodyDataScreen(vm: AppViewModel) {
         gap = 16.dp,
     ) {
         Segmented(spans.map { it.first }, index) { index = it }
+        if (vm.scale.paired) {
+            ScaleRow(vm)
+        } else {
+            SmallButton("Waage verbinden", Modifier.fillMaxWidth()) { vm.open(Screen.Scale) }
+        }
         WeightCard(vm, days, today)
         val rows = remember(data.measurements) { BodyMetric.entries.drop(1).map { it to BodyTrend.daily(data.measurements, it.value) }.filter { it.second.isNotEmpty() } }
         if (rows.isNotEmpty()) {
@@ -310,10 +316,10 @@ fun MeasureScreen(vm: AppViewModel, id: String?) {
         gap = 16.dp,
     ) {
         if (old != null) T("${dayText(old.at)}, ${old.source.label}", size = 15.sp, color = C.Leise)
-        Card(gap = 4.dp, vertical = 16.dp) { listOf(BodyMetric.GEWICHT, BodyMetric.FETT, BodyMetric.MUSKELN).forEach { Line(it) } }
+        Card(gap = 4.dp, vertical = 16.dp) { listOf(BodyMetric.GEWICHT, BodyMetric.FETT, BodyMetric.MUSKELN, BodyMetric.WASSER).forEach { Line(it) } }
         Card(gap = 4.dp, vertical = 16.dp) {
             Heading("Maße", Modifier.padding(top = 4.dp, bottom = 4.dp))
-            BodyMetric.entries.drop(3).forEach { Line(it) }
+            BodyMetric.entries.drop(4).forEach { Line(it) }
         }
     }
 }

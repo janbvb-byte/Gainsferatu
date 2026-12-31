@@ -46,6 +46,8 @@ Der `versionCode` der Handy-App muss immer höher sein als der der Uhr-App, sons
 - `domain/NextTime.kt`: Tipps fürs nächste Mal aus den Antworten nach dem Training
 - `domain/WeekAdvice.kt`: Empfehlungen für die nächste Woche
 - `health/`, `domain/HealthMerge.kt`: Daten der Uhr aus Health Connect lesen und zusammenführen
+- `Scale.kt`, `ScaleControl.kt`, `domain/ScaleTalk.kt`: Waage Beurer BF 720 über Bluetooth. Das Gespräch mit der Waage steckt in `ScaleTalk`,
+  ohne Android und mit echten Paketen getestet. Der Ablauf ist aus openScale (GPL) nachgelesen, der Code ist eigener.
 - `domain/TrainingStats.kt`, `CycleStats.kt`: Verläufe, Muskelsätze, Bestwerte, Karten und Zyklen für die Seite Statistik
 - `data/Activities.kt`: Katalog aller Trainingsarten mit Vorlage und MET-Werten (Compendium of Physical Activities 2024). Eine neue Art ist eine Zeile darin.
 - `domain/ActivityKcal.kt`, `ActivityStats.kt`: Kalorien je Art, Statistik über alle Trainings

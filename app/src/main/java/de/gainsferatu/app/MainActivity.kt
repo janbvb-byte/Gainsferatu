@@ -1,6 +1,7 @@
 package de.gainsferatu.app
 
 import android.Manifest
+import android.bluetooth.BluetoothAdapter
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
@@ -114,10 +115,12 @@ class MainActivity : ComponentActivity() {
         FloatingTimer.hide()
         vm.resumeTracking()
         vm.syncHealth()
+        vm.scale.listen()
     }
 
     override fun onStop() {
         RestAlarm.appVisible = false
+        vm.scale.close()
         vm.running.session?.let { s ->
             val ends = s.restEndsAt ?: return@let
             FloatingTimer.show(this, s.restStartedAt ?: ends, ends)
@@ -141,6 +144,16 @@ fun App(vm: AppViewModel, activity: ComponentActivity) {
     }
     val connect = {
         if (vm.health == HealthState.UPDATE) openHealthConnectStore(activity) else askHealth.launch(HealthConnect.PERMISSIONS)
+    }
+    val turnOnBluetooth = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        vm.scale.connect()
+    }
+    val askScale = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        when {
+            !vm.scale.allowed -> vm.scale.error = "Ohne die Erlaubnis für Geräte in der Nähe findet die App die Waage nicht. Du kannst sie in den Android-Einstellungen der App nachholen."
+            !vm.scale.bluetoothOn -> openPage(activity) { turnOnBluetooth.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) }
+            else -> vm.scale.connect()
+        }
     }
     val floatAccess = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (FloatingTimer.allowed(activity)) {
@@ -207,6 +220,7 @@ fun App(vm: AppViewModel, activity: ComponentActivity) {
                         Screen.Steps -> StepsScreen(vm)
                         Screen.Sport -> SportScreen(vm)
                         Screen.BodyData -> BodyDataScreen(vm)
+                        Screen.Scale -> ScaleScreen(vm) { askScale.launch(SCALE_PERMISSIONS) }
                         is Screen.Measure -> MeasureScreen(vm, screen.id)
                         is Screen.PlanImport -> PlanImportScreen(vm, screen.text) { pickPlan.launch(arrayOf("*/*")) }
                         Screen.HistoryImport -> HistoryImportScreen(vm) { pickPlan.launch(arrayOf("*/*")) }

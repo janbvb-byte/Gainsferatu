@@ -77,6 +77,7 @@ import de.gainsferatu.app.domain.RawHistory
 import de.gainsferatu.app.domain.RawItem
 import de.gainsferatu.app.domain.RawName
 import de.gainsferatu.app.domain.Rules
+import de.gainsferatu.app.domain.ScaleTalk
 import de.gainsferatu.app.domain.Spoken
 import de.gainsferatu.app.domain.TrackCode
 import de.gainsferatu.app.domain.TrackView
@@ -173,6 +174,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        scale.close()
         store.flush()
         Owner.release(this)
     }
@@ -1439,7 +1441,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun ignore(d: AppData, id: String): Set<String> =
-        if (id.startsWith(HealthMerge.PREFIX)) d.ignoredImports + id else d.ignoredImports
+        if (id.startsWith(HealthMerge.PREFIX) || id.startsWith(ScaleTalk.PREFIX)) d.ignoredImports + id else d.ignoredImports
 
     // ---- Empfehlungen für die nächste Woche ----
 
@@ -1506,6 +1508,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             else -> "Abgeglichen, nichts Neues"
         }
     }
+
+    // ---- Waage ----
+
+    val scale = ScaleControl(this, scaleGateway(app))
 
     // ---- Plan importieren ----
 
@@ -1754,6 +1760,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         /** Nur für Tests austauschbar. */
         var healthGateway: (Application) -> HealthGateway = { HealthConnect(it) }
         var download: (String) -> String = AlphaProgression::download
+        var scaleGateway: (Application) -> ScaleGateway = { BluetoothScale(it) }
         var watchGateway: (Application) -> WatchGateway = { WearGateway(it) }
 
         const val WARMUP_REST = 60

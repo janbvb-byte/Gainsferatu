@@ -49,6 +49,7 @@ import de.gainsferatu.app.data.Plan
 import de.gainsferatu.app.data.PlanDay
 import de.gainsferatu.app.data.PlanItem
 import de.gainsferatu.app.data.SayKind
+import de.gainsferatu.app.data.ScaleProfile
 import de.gainsferatu.app.data.Session
 import de.gainsferatu.app.data.SessionKind
 import de.gainsferatu.app.data.SetKind
@@ -62,7 +63,11 @@ import de.gainsferatu.app.domain.BodyValue
 import de.gainsferatu.app.domain.Fix
 import de.gainsferatu.app.domain.HealthFeed
 import de.gainsferatu.app.domain.HealthSnapshot
+import de.gainsferatu.app.domain.HealthMerge
 import de.gainsferatu.app.domain.Rules
+import de.gainsferatu.app.domain.ScaleGuest
+import de.gainsferatu.app.domain.ScaleReading
+import de.gainsferatu.app.domain.ScaleUser
 import de.gainsferatu.app.domain.StepSource
 import de.gainsferatu.app.domain.TrackCode
 import de.gainsferatu.app.domain.TrainingStats
@@ -100,6 +105,8 @@ class AppFlowTest {
             // Kein Test spricht mit dem echten Health Connect oder dem Internet.
             AppViewModel.healthGateway = { FakeHealth }
             AppViewModel.watchGateway = { FakeWatch() }
+            FakeScale.reset()
+            AppViewModel.scaleGateway = { FakeScale }
             FloatingTimer.explained(RuntimeEnvironment.getApplication())
             FakeHealth.state = HealthState.KEIN_ZUGRIFF
             FakeHealth.mayReadBody = true
@@ -832,6 +839,72 @@ class AppFlowTest {
     @Test
     @Config(sdk = [35], qualifiers = "de-w360dp-h640dp-320dpi", fontScale = 1.3f)
     fun `Koerper auf kleinem Handy mit grosser Schrift`() = bodyTour("57")
+
+    // ---- Waage ----
+
+    private fun setUpScale() {
+        rule.runOnUiThread { vm.open(Screen.Scale) }
+        rule.onNodeWithContentDescription("Geburtstag").performTextInput("24.12.1990")
+        rule.onNodeWithContentDescription("Größe in cm").performTextInput("182")
+        tap("Mann")
+        rule.onAllNodesWithText("Waage verbinden").onLast().performScrollTo()
+        shot("80-waage-einrichten")
+        // Die Abfrage der Rechte zeigt Android selbst, sie ist hier übersprungen.
+        rule.runOnUiThread {
+            vm.scale.save(ScaleProfile(LocalDate.of(1990, 12, 24).toEpochDay(), 182, true))
+            vm.scale.connect()
+        }
+        rule.onNodeWithText("Suche die Waage …").assertIsDisplayed()
+        shot("81-waage-sucht")
+        rule.runOnUiThread { FakeScale.found() }
+    }
+
+    @Test
+    fun `Waage liefert Gewicht Fett Muskeln und Wasser`() {
+        setUpScale()
+        tap("Jetzt wiegen")
+        assertEquals(1, FakeScale.asked)
+        val reading = ScaleReading("waage-a", System.currentTimeMillis() - 60_000, 82.4, 17.8, 36.9, 58.9)
+        rule.runOnUiThread {
+            FakeScale.events.measured(reading)
+            FakeScale.events.measured(reading)
+        }
+        val saved = vm.data.measurements.single()
+        assertEquals(listOf(82.4, 17.8, 36.9, 58.9), listOf(saved.kg, saved.fatPct, saved.muscleKg, saved.waterPct))
+        assertEquals(Source.WAAGE, saved.source)
+        rule.onNodeWithText("Wasser").performScrollTo().assertIsDisplayed()
+        shot("82-waage-gemessen")
+        rule.onNodeWithText("Du bist dort P1", substring = true).performScrollTo()
+        shot("83-waage-unten")
+        rule.runOnUiThread { vm.replace(Screen.BodyData) }
+        rule.onNodeWithText("Verbunden").assertIsDisplayed()
+        shot("84-waage-koerperdaten")
+        // Dieselbe Messung aus der Beurer-App über Health Connect zählt nicht noch einmal.
+        val now = System.currentTimeMillis()
+        val merged = HealthMerge.apply(vm.data, HealthSnapshot(now - 3_600_000, now, weights = listOf(BodyValue("b", reading.at + 5000, 82.4, Source.HEALTH)), fats = listOf(BodyValue("f", reading.at + 5000, 17.8, Source.HEALTH))))
+        assertEquals(1, merged.measurements.size)
+        // Gelöscht bleibt gelöscht, auch wenn die Waage sie wieder schickt.
+        rule.runOnUiThread {
+            vm.deleteMeasurement(saved)
+            FakeScale.events.measured(reading)
+        }
+        assertTrue(vm.data.measurements.isEmpty())
+    }
+
+    @Test
+    fun `Schon angelegt auf der Waage`() {
+        FakeScale.guests = listOf(ScaleGuest(1, "JAN", LocalDate.of(1990, 12, 24)), ScaleGuest(2, "", null))
+        setUpScale()
+        shot("85-waage-auswahl")
+        rule.onNodeWithText("P1 JAN").performClick()
+        rule.onNodeWithContentDescription("PIN von P1 JAN").performTextReplacement("0815")
+        rule.onNodeWithText("Übernehmen", substring = true).performClick()
+        assertEquals(ScaleUser(1, 815), FakeScale.user)
+        rule.runOnUiThread { vm.scale.failed("Die Verbindung ist abgebrochen.") }
+        shot("86-waage-fehler")
+        rule.runOnUiThread { vm.scale.forget() }
+        rule.onNodeWithText("Geburtstag").assertIsDisplayed()
+    }
 
     // ---- Gainsferatu als Coach ----
 
@@ -1741,6 +1814,50 @@ class AppFlowTest {
         rule.runOnUiThread { vm.back(); vm.open(Screen.StatActivity("bouldern")) }
         rule.onNodeWithText("Schwerster Grad").performScrollTo().assertIsDisplayed()
         shot("77-art-bouldern")
+    }
+}
+
+/** Waage, die sofort antwortet. */
+internal object FakeScale : ScaleGateway {
+    override var paired = false
+    override var user: ScaleUser? = null
+    var guests = emptyList<ScaleGuest>()
+    var asked = 0
+    lateinit var events: ScaleEvents
+
+    fun reset() {
+        paired = false
+        user = null
+        guests = emptyList()
+        asked = 0
+    }
+
+    override fun allowed() = true
+    override fun bluetoothOn() = true
+    override fun connect(profile: ScaleProfile, events: ScaleEvents) {
+        this.events = events
+        events.state(ScaleState.SUCHT)
+    }
+
+    fun found() = if (guests.isEmpty()) register() else {
+        events.state(ScaleState.AUSWAHL)
+        events.choose(guests)
+    }
+
+    override fun register() = login(ScaleUser(1, 4711))
+    override fun login(user: ScaleUser) {
+        this.user = user
+        paired = true
+        events.state(ScaleState.BEREIT)
+    }
+
+    override fun measure() {
+        asked++
+    }
+
+    override fun close() = Unit
+    override fun forget() {
+        paired = false
     }
 }
 

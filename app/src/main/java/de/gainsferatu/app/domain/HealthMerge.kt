@@ -86,8 +86,11 @@ object HealthMerge {
     private fun measurements(data: AppData, s: HealthSnapshot): List<Measurement> {
         val kept = data.measurements.filterNot { replaceable(it.id, it.source, it.at, s) }
         val taken = kept.map { it.id }.toSet() + data.ignoredImports
-        val fats = s.fats.toMutableList()
-        val fromWeight = s.weights.map { w ->
+        // Die Beurer-App kann dieselbe Messung zusätzlich in Health Connect ablegen. Direkt von der Waage ist sie vollständiger.
+        val direct = kept.filter { it.id.startsWith(ScaleTalk.PREFIX) }
+        fun doubled(v: BodyValue) = direct.any { abs(it.at - v.at) <= SAME_MEASUREMENT_MS }
+        val fats = s.fats.filterNot(::doubled).toMutableList()
+        val fromWeight = s.weights.filterNot(::doubled).map { w ->
             val fat = fats.filter { abs(it.at - w.at) <= SAME_MEASUREMENT_MS }.minByOrNull { abs(it.at - w.at) }
             if (fat != null) fats.remove(fat)
             Measurement(PREFIX + w.id, w.at, kg = w.value, fatPct = fat?.value, source = w.source)

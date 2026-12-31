@@ -21,6 +21,7 @@ enum class BodyValue(val label: String, val unit: String, val screen: Screen, va
     GEWICHT(BodyMetric.GEWICHT),
     MUSKELN(BodyMetric.MUSKELN),
     FETT(BodyMetric.FETT),
+    WASSER(BodyMetric.WASSER),
     BAUCH(BodyMetric.BAUCH),
     BRUST(BodyMetric.BRUST),
     OBERARM(BodyMetric.OBERARM),

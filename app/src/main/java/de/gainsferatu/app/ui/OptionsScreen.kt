@@ -86,6 +86,15 @@ fun OptionsScreen(vm: AppViewModel, onExport: () -> Unit, onSaveFile: () -> Unit
             }
         }
         HealthCard(vm, onConnect, onManageHealth)
+        Card(onClick = { vm.open(Screen.Scale) }) {
+            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
+                    Heading("Waage")
+                    T(if (vm.scale.paired) "Beurer BF 720 ist eingerichtet" else "Beurer BF 720 über Bluetooth verbinden", size = 15.sp, color = C.Leise)
+                }
+                LineIcon(Icons.NEXT, 20.dp, C.Leise)
+            }
+        }
         Card(gap = 12.dp) {
             Heading("Steigerung")
             CountRow("Oberkörper, kg", kgText(s.incUpper), { vm.settings { it.copy(incUpper = (it.incUpper - 0.5).coerceAtLeast(0.5)) } }, { vm.settings { it.copy(incUpper = (it.incUpper + 0.5).coerceAtMost(10.0)) } })

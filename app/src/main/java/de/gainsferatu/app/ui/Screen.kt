@@ -26,6 +26,7 @@ sealed class Screen(val title: String) {
     data object Steps : Screen("Schritte")
     data object Sport : Screen("Sport")
     data object BodyData : Screen("Körperdaten")
+    data object Scale : Screen("Waage")
     data class Measure(val id: String? = null) : Screen("Messung")
     data class Day(val id: String) : Screen("Trainingstag")
     data class PlanImport(val text: String = "") : Screen("Plan importieren")

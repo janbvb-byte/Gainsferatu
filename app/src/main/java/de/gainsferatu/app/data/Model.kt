@@ -275,6 +275,7 @@ data class Measurement(
     val chest: Double? = null,
     val arm: Double? = null,
     val thigh: Double? = null,
+    val waterPct: Double? = null,
 )
 
 /** Tageswerte aus Health Connect. */
@@ -301,6 +302,17 @@ enum class RepMax(val label: String, private val reps: Int) {
     /** Umkehrung der Schätzung in Rules.oneRepMax. */
     fun of(oneRepMax: Double): Double = if (reps == 1) oneRepMax else oneRepMax / (1 + reps / 30.0)
 }
+
+/** Was die Waage über dich wissen muss, sonst rechnet sie Fett und Muskeln falsch aus. */
+@Serializable
+data class ScaleProfile(
+    /** Geburtstag als Epoch-Tag. */
+    val birth: Long,
+    val heightCm: Int,
+    val male: Boolean,
+    /** 1 (gar nicht) bis 5 (täglich mindestens eine Stunde), so zählt die Waage. */
+    val activity: Int = 4,
+)
 
 @Serializable
 data class Settings(
@@ -341,6 +353,7 @@ data class Settings(
     val frenchGrades: Boolean = false,
     val laneM: Int = 25,
     val packKg: Double = 0.0,
+    val scale: ScaleProfile? = null,
 )
 
 @Serializable
@@ -537,6 +550,6 @@ data class Backup(
 ) {
     companion object {
         const val APP = "gainsferatu"
-        const val VERSION = 9
+        const val VERSION = 10
     }
 }
