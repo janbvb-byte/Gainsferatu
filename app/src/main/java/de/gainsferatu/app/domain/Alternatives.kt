@@ -5,6 +5,7 @@ import de.gainsferatu.app.data.Catalog
 import de.gainsferatu.app.data.Equipment
 import de.gainsferatu.app.data.Exercise
 import de.gainsferatu.app.data.Gear
+import de.gainsferatu.app.data.HiitMoves
 import de.gainsferatu.app.data.Move
 import de.gainsferatu.app.data.PlanItem
 import de.gainsferatu.app.data.move
@@ -38,7 +39,7 @@ object Alternatives {
     /** Passender Ersatz, bester zuerst. */
     fun find(data: AppData, exercise: Exercise, gear: Set<Gear>, taken: Set<String>): List<Exercise> {
         val muscle = exercise.primary.firstOrNull() ?: return emptyList()
-        val options = data.allExercises().filter { it.id != exercise.id && it.id !in taken && it.possibleWith(gear) }
+        val options = data.allExercises().filter { it.id != exercise.id && it.id !in taken && it.id !in HiitMoves.hiitOnly && it.possibleWith(gear) }
         val move = exercise.move
         val same = if (move == null) {
             options.filter { muscle in it.primary && it.move != Move.GANZKOERPER }

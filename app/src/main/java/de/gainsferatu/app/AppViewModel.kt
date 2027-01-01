@@ -26,7 +26,9 @@ import de.gainsferatu.app.data.CustomActivity
 import de.gainsferatu.app.data.Equipment
 import de.gainsferatu.app.data.Exercise
 import de.gainsferatu.app.data.Feedback
+import de.gainsferatu.app.data.HiitMoves
 import de.gainsferatu.app.data.HiitRun
+import de.gainsferatu.app.data.HiitWorkout
 import de.gainsferatu.app.data.Intensity
 import de.gainsferatu.app.data.LiveActivity
 import de.gainsferatu.app.data.LoggedExercise
@@ -65,6 +67,7 @@ import de.gainsferatu.app.domain.CycleStats
 import de.gainsferatu.app.domain.ExerciseMatcher
 import de.gainsferatu.app.domain.HealthFeed
 import de.gainsferatu.app.domain.HealthMerge
+import de.gainsferatu.app.domain.HiitMix
 import de.gainsferatu.app.domain.HealthSnapshot
 import de.gainsferatu.app.domain.HevyHistory
 import de.gainsferatu.app.domain.HistoryImport
@@ -88,6 +91,7 @@ import de.gainsferatu.app.health.HealthConnect
 import de.gainsferatu.app.health.HealthGateway
 import de.gainsferatu.app.health.HealthState
 import de.gainsferatu.app.ui.LibraryMode
+import de.gainsferatu.app.ui.HiitPhase
 import de.gainsferatu.app.ui.Screen
 import de.gainsferatu.app.ui.oneDigit
 import de.gainsferatu.app.ui.setText
@@ -141,6 +145,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Offene Auswahl der Trainingsart. Bekommt die Kennung der gewählten Art. */
     var picker by mutableStateOf<((String) -> Unit)?>(null)
+
+    /** HIIT-Workout, das gerade angesehen und angepasst wird. */
+    var hiitPlan by mutableStateOf<HiitWorkout?>(null)
+
+    /** HIIT-Workout, das gerade bearbeitet wird. */
+    var hiitEdit by mutableStateOf<HiitWorkout?>(null)
 
     /** Plan, der gerade bearbeitet wird. */
     var draft by mutableStateOf<Plan?>(null)
@@ -1215,28 +1225,120 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
+    /** Öffnet ein Workout zum Ansehen und Anpassen. */
+    fun openHiit(workout: HiitWorkout) {
+        hiitPlan = workout
+        open(Screen.HiitPlan)
+    }
+
+    /** Mischt ein neues Workout. Was zuletzt dran war, kommt möglichst nicht gleich wieder. */
+    fun mixHiit(level: Intensity) {
+        val last = hiitPlan?.takeIf { it.random } ?: data.hiitLast
+        hiitPlan = HiitMix.create(level, last?.exercises.orEmpty().toSet())
+        if (screen != Screen.HiitPlan) open(Screen.HiitPlan)
+    }
+
+    fun startHiit(workout: HiitWorkout) {
+        if (busy() || workout.exercises.isEmpty()) return
+        update { it.copy(hiitLast = workout) }
+        storeRunning(
+            running.copy(
+                hiit = HiitRun(
+                    now() + HIIT_LEAD_MS, workout.intervals, workout.workSec, workout.restSec, workout.level == Intensity.HART,
+                    List(workout.rounds) { workout.moves }.flatten(), name = workout.name, perRound = workout.exercises.size, intensity = workout.level,
+                ),
+            ),
+        )
+        open(Screen.Cardio)
+    }
+
+    /** Ein mitgeliefertes oder gemischtes Workout wird beim Bearbeiten zur eigenen Kopie. */
+    fun editHiit(workout: HiitWorkout?) {
+        hiitEdit = when {
+            workout == null -> HiitWorkout(name = "", exercises = emptyList(), rounds = 3)
+            data.hiitWorkouts.any { it.id == workout.id } -> workout
+            else -> workout.copy(id = newId(), name = if (workout.random) "" else "Mein ${workout.name}", random = false)
+        }
+        open(Screen.HiitEdit)
+    }
+
+    fun saveHiit() {
+        val edited = hiitEdit?.takeIf { it.exercises.isNotEmpty() } ?: return
+        val saved = edited.copy(name = edited.name.trim().ifEmpty { "Eigenes HIIT" })
+        update { d ->
+            val known = d.hiitWorkouts.any { it.id == saved.id }
+            d.copy(
+                hiitWorkouts = if (known) d.hiitWorkouts.map { if (it.id == saved.id) saved else it } else d.hiitWorkouts + saved,
+                hiitLast = if (d.hiitLast?.id == saved.id) saved else d.hiitLast,
+            )
+        }
+        hiitPlan = saved
+        back()
+        if (screen != Screen.HiitPlan) open(Screen.HiitPlan)
+        message = Message("${saved.name} gespeichert")
+    }
+
+    fun deleteHiit(id: String) {
+        val before = data
+        update { d -> d.copy(hiitWorkouts = d.hiitWorkouts.filter { it.id != id }, hiitLast = d.hiitLast?.takeIf { it.id != id }) }
+        tab(Screen.Training)
+        message = Message("Workout gelöscht", "Rückgängig") { update { it.copy(hiitWorkouts = before.hiitWorkouts, hiitLast = before.hiitLast) } }
+    }
+
+    private fun hiit(change: (HiitRun, HiitPhase) -> HiitRun) {
+        val h = running.hiit ?: return
+        storeRunning(running.copy(hiit = change(h, HiitPhase.at(h, now()))))
+    }
+
+    /** In der Übung geht es weiter zur Pause, in der Pause und vor dem Start gleich zur nächsten Übung. */
+    fun skipHiit() = hiit { h, phase ->
+        val target = when (phase.kind) {
+            HiitPhase.Kind.VORLAUF -> 0
+            HiitPhase.Kind.ARBEIT -> h.startOf(phase.round) + h.workSec * 1000L
+            HiitPhase.Kind.PAUSE -> h.startOf(phase.round + 1)
+            HiitPhase.Kind.FERTIG -> return@hiit h
+        }
+        h.copy(
+            jumpedMs = h.jumpedMs + target - h.position(now()),
+            skipped = if (phase.kind == HiitPhase.Kind.ARBEIT) h.skipped + phase.round else h.skipped,
+        )
+    }
+
+    fun longerHiitRest() = hiit { h, phase ->
+        if (phase.kind != HiitPhase.Kind.PAUSE) h else h.copy(extraRest = h.extraRest + (phase.round to (h.extraRest[phase.round] ?: 0) + 15))
+    }
+
+    /** Tauscht die nächste Übung gegen ihre leise Variante, auch in den folgenden Durchgängen. */
+    fun quietHiit() = hiit { h, phase ->
+        val from = if (phase.kind == HiitPhase.Kind.VORLAUF) 0 else phase.round + 1
+        val loud = h.exercises.getOrNull(from)
+        val quiet = HiitMoves.byId[loud]?.quiet
+        if (h.perRound == 0 || quiet == null) h else h.copy(exercises = h.exercises.mapIndexed { i, id -> if (i >= from && id == loud) quiet else id })
+    }
+
     fun finishHiit(save: Boolean) {
         val h = running.hiit ?: return
-        val total = h.rounds * h.workSec + (h.rounds - 1) * h.restSec
-        val seconds = (h.elapsedMs(now()) / 1000).coerceAtMost(total.toLong())
+        // War der Bildschirm am Ende aus, zählt die Zeit danach nicht mit.
+        val late = (h.position(now()) - h.totalMs).coerceAtLeast(0)
+        val at = h.position(now()) - late
+        val seconds = (h.elapsedMs(now()) - late).coerceAtLeast(0) / 1000
         storeRunning(running.copy(hiit = null))
         if (!save || seconds <= 0) {
             tab(Screen.Training)
             return
         }
-        val cycle = h.workSec + h.restSec
-        val rounds = ((seconds + h.restSec) / cycle).toInt().coerceAtMost(h.rounds)
+        val done = (0 until h.rounds).filter { it !in h.skipped && h.startOf(it) + h.workSec * 1000L <= at }
         val activity = data.activity(h.activity)
-        val intensity = if (h.hard) Intensity.HART else Intensity.MITTEL
         val session = Session(
             kind = SessionKind.HIIT,
-            title = activity.name,
+            title = h.name ?: activity.name,
             startedAt = h.startedAt,
             durationSec = seconds,
-            rounds = rounds,
+            rounds = done.size.takeIf { h.perRound == 0 },
             activity = activity.id,
-            intensity = intensity,
-            kcal = ActivityKcal.of(activity, data.bodyKg, seconds, intensity),
+            intensity = h.intensity,
+            kcal = ActivityKcal.of(activity, data.bodyKg, seconds, h.intensity),
+            moves = done.mapNotNull(h::exerciseAt),
         )
         update { it.copy(sessions = it.sessions + session) }
         replace(Screen.Summary(session.id, emptyList(), null))

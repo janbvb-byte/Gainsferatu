@@ -260,6 +260,8 @@ data class Session(
     val track: String? = null,
     val downhillSec: Long? = null,
     val note: String = "",
+    /** Gemachte Übungen eines HIIT in ihrer Reihenfolge, eine je Intervall. */
+    val moves: List<String> = emptyList(),
 )
 
 @Serializable
@@ -374,6 +376,10 @@ data class AppData(
     /** Einheit, deren Abschluss noch offen ist. So kommen die Fragen auch, wenn auf der Uhr abgeschlossen wurde. */
     val openSummary: String? = null,
     val customActivities: List<CustomActivity> = emptyList(),
+    /** Eigene HIIT-Workouts. Die mitgelieferten stehen in [HiitWorkouts]. */
+    val hiitWorkouts: List<HiitWorkout> = emptyList(),
+    /** Zuletzt gestartetes HIIT-Workout samt Anpassungen. */
+    val hiitLast: HiitWorkout? = null,
 ) {
     val standardPlan: Plan? get() = plans.firstOrNull { it.id == standardPlanId } ?: plans.firstOrNull()
     val bodyKg: Double? get() = measurements.filter { it.kg != null }.maxByOrNull { it.at }?.kg
@@ -521,6 +527,7 @@ data class ActiveSession(
 @Serializable
 data class HiitRun(
     val startedAt: Long,
+    /** Anzahl aller Intervalle. */
     val rounds: Int,
     val workSec: Int,
     val restSec: Int,
@@ -529,8 +536,32 @@ data class HiitRun(
     val pausedAt: Long? = null,
     val pausedTotal: Long = 0,
     val activity: String = Activities.HIIT,
+    /** Name des Workouts. Null bei freien Intervallen. */
+    val name: String? = null,
+    /** Übungen je Durchgang, 0 bei freien Intervallen. */
+    val perRound: Int = 0,
+    val intensity: Intensity = if (hard) Intensity.HART else Intensity.MITTEL,
+    /** Übersprungene Zeit. Sie schiebt den Ablauf vor, zählt aber nicht als Training. */
+    val jumpedMs: Long = 0,
+    /** Übersprungene Intervalle. */
+    val skipped: Set<Int> = emptySet(),
+    /** Verlängerte Pausen in Sekunden, nach dem Intervall davor. */
+    val extraRest: Map<Int, Int> = emptyMap(),
 ) {
+    /** Trainierte Zeit. */
     fun elapsedMs(now: Long): Long = ((pausedAt ?: now) - startedAt - pausedTotal).coerceAtLeast(0)
+
+    /** Stelle im Ablauf. Vor dem Start negativ. */
+    fun position(now: Long): Long = (pausedAt ?: now) - startedAt - pausedTotal + jumpedMs
+
+    fun restAfter(round: Int): Int = if (round >= rounds - 1) 0 else restSec + (extraRest[round] ?: 0)
+
+    /** Beginn eines Intervalls im Ablauf, in Millisekunden. */
+    fun startOf(round: Int): Long = (0 until round).sumOf { workSec + restAfter(it) } * 1000L
+
+    val totalMs: Long get() = startOf(rounds - 1) + workSec * 1000L
+
+    fun exerciseAt(round: Int): String? = if (exercises.isEmpty()) null else exercises[round % exercises.size]
 }
 
 /** Alles, was gerade läuft. Liegt in einer eigenen kleinen Datei und wird nach jedem Satz gesichert. */
@@ -550,6 +581,6 @@ data class Backup(
 ) {
     companion object {
         const val APP = "gainsferatu"
-        const val VERSION = 10
+        const val VERSION = 11
     }
 }

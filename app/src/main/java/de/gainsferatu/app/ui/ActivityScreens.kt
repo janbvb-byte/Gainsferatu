@@ -104,12 +104,12 @@ fun ActivityScreen(vm: AppViewModel) = Column(Modifier.fillMaxSize().padding(hor
         IconButton(Icons.PLUS, "${a.name} nachtragen") { vm.open(Screen.Entry(a.id)) }
         IconButton(Icons.SETTINGS, "Einstellungen") { vm.open(Screen.Options) }
     }
-    if (a.template == Template.INTERVALLE) Intervals(vm, a) else Start(vm, a)
+    if (a.id == Activities.HIIT) HiitHome(vm, a) else if (a.template == Template.INTERVALLE) Intervals(vm, a) else Start(vm, a)
 }
 
 @Composable
-private fun StartButton(vm: AppViewModel, a: Activity, onStart: () -> Unit) = Box(Modifier.padding(top = 12.dp, bottom = 16.dp)) {
-    if (vm.running.any) BigButton("Zum laufenden Training", color = C.Text, textColor = C.Nacht) { vm.openRunning() } else BigButton("${a.name} starten", onClick = onStart)
+internal fun StartButton(vm: AppViewModel, a: Activity, name: String = a.name, onStart: () -> Unit) = Box(Modifier.padding(top = 12.dp, bottom = 16.dp)) {
+    if (vm.running.any) BigButton("Zum laufenden Training", color = C.Text, textColor = C.Nacht) { vm.openRunning() } else BigButton("$name starten", onClick = onStart)
 }
 
 @Composable
@@ -246,7 +246,7 @@ private fun IntensityRows(vm: AppViewModel, a: Activity, chosen: Intensity, onCh
 
 /** Die letzte Einheit, der laufende Monat und der Weg zur Statistik. */
 @Composable
-private fun History(vm: AppViewModel, a: Activity) {
+internal fun History(vm: AppViewModel, a: Activity) {
     val mine = remember(vm.data.sessions, a.id) { vm.data.sessions.filter { !it.skipped && Activities.of(it).id == a.id }.sortedByDescending { it.startedAt } }
     val last = mine.firstOrNull() ?: return
     Card(gap = 16.dp, onClick = { vm.open(Screen.SessionInfo(last.id)) }) {

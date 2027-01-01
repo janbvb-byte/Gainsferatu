@@ -93,6 +93,7 @@ private fun SessionFacts(vm: AppViewModel, s: Session) = Card(gap = 20.dp) {
         Activities.hardest(a.id, s.climbs)?.let { it to "Schwerster Grad" },
         s.packKg?.let { "${kgText(it)} kg" to "Rucksack" },
         s.rounds?.let { "$it" to (if (it == 1) "Runde" else "Runden") },
+        if (s.moves.isNotEmpty() && s.rounds == null) "${s.moves.size}" to (if (s.moves.size == 1) "Übung geschafft" else "Übungen geschafft") else null,
         s.kcal?.let { "${thousands(it)} kcal" to (if (s.ownKcal) "Verbraucht" else if (s.source == Source.MANUELL) "Verbraucht, geschätzt" else "Verbraucht, ${s.source.label}") },
         s.avgPulse?.let { "$it" to "Puls im Schnitt" },
         s.maxPulse?.let { "$it" to "Höchster Puls" },
@@ -120,7 +121,23 @@ private fun TrackCard(s: Session) {
 }
 
 @Composable
-private fun SessionExtras(s: Session) {
+private fun SessionExtras(vm: AppViewModel, s: Session) {
+    if (s.moves.isNotEmpty()) {
+        Card(vertical = 12.dp) {
+            s.moves.groupingBy { it }.eachCount().forEach { (id, times) ->
+                val exercise = vm.data.exercise(id)
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(onClickLabel = "Anleitung öffnen") { vm.open(Screen.ExerciseInfo(id)) },
+                    Arrangement.spacedBy(14.dp),
+                    Alignment.CenterVertically,
+                ) {
+                    ExercisePicture(exercise, 52.dp)
+                    T(exercise.name, Modifier.weight(1f), weight = FontWeight.Medium)
+                    Num("$times×", size = 20.sp, color = C.Leise)
+                }
+            }
+        }
+    }
     if (s.climbs.isNotEmpty()) ClimbList(s.climbs)
     if (s.note.isNotBlank()) {
         Card(gap = 6.dp) {
@@ -150,7 +167,7 @@ fun SessionInfoScreen(vm: AppViewModel, id: String) {
         if (s.skipped) return@Page
         TrackCard(s)
         SessionFacts(vm, s)
-        SessionExtras(s)
+        SessionExtras(vm, s)
         s.exercises.forEach { log ->
             val exercise = vm.data.exercise(log.exerciseId)
             Card(onClick = { vm.open(Screen.ExerciseInfo(exercise.id, history = true)) }) {
@@ -173,7 +190,7 @@ fun SummaryScreen(vm: AppViewModel, screen: Screen.Summary) {
             }
             TrackCard(s)
             SessionFacts(vm, s)
-            SessionExtras(s)
+            SessionExtras(vm, s)
             val a = Activities.of(s)
             if (s.activity != null && s.kind != SessionKind.HIIT && a.met.distinct().size > 1) {
                 Card(gap = 12.dp) {

@@ -61,7 +61,7 @@ private val gear = listOf(
 @Composable
 fun LibraryScreen(vm: AppViewModel, screen: Screen.Library) {
     var search by remember { mutableStateOf("") }
-    var filter by remember { mutableIntStateOf(if (screen.mode == LibraryMode.HIIT) 4 else 0) }
+    var filter by remember { mutableIntStateOf(0) }
     val replacing = remember { vm.running.session?.let { it.items.getOrNull(it.current) }?.takeIf { screen.mode == LibraryMode.ERSETZEN }?.let { vm.data.exercise(it.exerciseId) } }
     val fitting = remember(replacing) {
         val s = vm.running.session
@@ -83,7 +83,6 @@ fun LibraryScreen(vm: AppViewModel, screen: Screen.Library) {
     val hint = when (screen.mode) {
         LibraryMode.EINHEIT -> "Antippen fügt die Übung zum Training hinzu."
         LibraryMode.TRAININGSTAG -> "Antippen fügt die Übung zum Trainingstag hinzu."
-        LibraryMode.HIIT -> "Antippen fügt die Übung zu den Intervallen hinzu."
         LibraryMode.ZUORDNEN -> "Antippen ordnet die Übung zu."
         LibraryMode.ERSETZEN -> "Antippen ersetzt ${replacing?.name ?: "die Übung"} für heute."
         LibraryMode.STOEBERN -> null
@@ -106,10 +105,6 @@ fun LibraryScreen(vm: AppViewModel, screen: Screen.Library) {
             }
             LibraryMode.ZUORDNEN -> {
                 vm.assignImport(e)
-                vm.back()
-            }
-            LibraryMode.HIIT -> {
-                vm.settings { it.copy(hiitExercises = it.hiitExercises + e.id) }
                 vm.back()
             }
         }

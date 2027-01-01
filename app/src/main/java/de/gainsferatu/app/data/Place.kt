@@ -49,8 +49,8 @@ data class Today(
 
 private val loadIds: Map<Load, Set<String>> = mapOf(
     Load.GESAMT to "trizeps_kh goblet_sumo ueberzug_kh",
-    Load.SEITE to "rudern_kh konzentrationscurls seitheben_kabel glute_kickback holzhacker ausfallschritt_kg band_donkey_kick band_kickback " +
-        "band_clamshell band_fire_hydrant band_standing_hip_abduction band_dead_bug band_pallof_press band_woodchop",
+    Load.SEITE to "rudern_kh konzentrationscurls seitheben_kabel glute_kickback holzhacker ausfallschritt_kg ausfallschritt_rueck " +
+        "ausfallschritt_seite ausfallschritt_boxen ausfallsprung band_donkey_kick band_kickback band_clamshell band_fire_hydrant band_standing_hip_abduction band_dead_bug band_pallof_press band_woodchop",
     Load.HANTEL_SEITE to "bulgarische ausfallschritt step_up",
 ).mapValues { it.value.split(' ').toSet() }
 
@@ -73,7 +73,7 @@ enum class Move {
 }
 
 private val moveIds: Map<Move, String> = mapOf(
-    Move.DRUECKEN to "bankdruecken schraegbank_lh negativbank bankdruecken_kh schraegbank_kh brustpresse liegestuetz liegestuetz_eng dips bank_eng band_brustdruecken",
+    Move.DRUECKEN to "bankdruecken schraegbank_lh negativbank bankdruecken_kh schraegbank_kh brustpresse liegestuetz liegestuetz_eng dips bank_eng band_brustdruecken liegestuetz_knie liegestuetz_explosiv",
     Move.FLIEGENDE to "fliegende butterfly kabelzug_brust",
     Move.UEBERKOPF to "schulterdruecken_lh schulterdruecken_kh arnold_press schulterpresse pike_liegestuetz band_schulterdruecken",
     Move.HEBEN to "seitheben_kh seitheben_kabel frontheben rudern_aufrecht band_seitheben",
@@ -81,20 +81,24 @@ private val moveIds: Map<Move, String> = mapOf(
     Move.SHRUGS to "shrugs shrugs_lh",
     Move.ZIEHEN to "klimmzug chin_up latzug latzug_eng ueberzug_kabel ueberzug_kh band_lat_pulldown",
     Move.RUDERN to "rudern_lh rudern_kh rudern_kabel rudern_geraet t_bar rudern_untergriff band_row",
-    Move.HUEFTBEUGE to "kreuzheben sumo_kreuzheben rumaen_kreuzheben rumaen_kh good_morning kettlebell_swing rueckenstrecker superman",
+    Move.HUEFTBEUGE to "kreuzheben sumo_kreuzheben rumaen_kreuzheben rumaen_kh good_morning kettlebell_swing rueckenstrecker superman bird_dog",
     Move.CURLS to "curls_kh curls_lh curls_sz hammercurls scottcurls kabelcurls konzentrationscurls schraegbank_curls band_curls",
     Move.GRIFF to "handgelenkcurls farmers_walk dead_hang",
     Move.TRIZEPS to "trizeps_kabel trizeps_ueberkopf trizeps_kh french_press kickbacks bankdips band_trizeps",
-    Move.KNIEBEUGE to "kniebeuge frontkniebeuge goblet hackenschmidt beinpresse bulgarische ausfallschritt ausfallschritt_kg kniebeuge_kg step_up band_squat goblet_sumo kniebeugensprung wandsitz",
+    Move.KNIEBEUGE to "kniebeuge frontkniebeuge goblet hackenschmidt beinpresse bulgarische ausfallschritt ausfallschritt_kg kniebeuge_kg step_up band_squat goblet_sumo kniebeugensprung wandsitz ausfallschritt_rueck ausfallschritt_seite sumo_kg",
     Move.BEINSTRECKEN to "beinstrecker sissy_squat",
     Move.BEINBEUGEN to "beinbeuger_liegend beinbeuger_sitzend nordic",
     Move.HUEFTE to "hueftheben glute_bridge glute_kickback band_hip_thrust band_glute_bridge band_frog_pump band_kickback band_donkey_kick",
     Move.ABDUKTION to "abduktion band_seated_hip_abduction band_clamshell band_fire_hydrant band_standing_hip_abduction band_lateral_walk band_monster_walk",
     Move.ADDUKTION to "adduktion",
     Move.WADEN to "wadenheben_stehend wadenheben_sitzend wadenheben_kg wadenheben_lh",
-    Move.RUMPF to "plank crunch kabelcrunch beinheben_haengend beinheben_liegend ab_wheel sit_up reverse_crunch klappmesser band_dead_bug",
-    Move.DREHEN to "seitstuetz russian_twist holzhacker band_pallof_press band_woodchop",
-    Move.GANZKOERPER to "thruster umsetzen burpees bergsteiger hampelmann high_knees",
+    Move.RUMPF to "plank crunch kabelcrunch beinheben_haengend beinheben_liegend ab_wheel sit_up reverse_crunch klappmesser band_dead_bug dead_bug flutter_kicks sprinter_situp",
+    Move.DREHEN to "seitstuetz russian_twist holzhacker band_pallof_press band_woodchop fahrrad_crunch",
+    Move.GANZKOERPER to "thruster umsetzen burpees bergsteiger hampelmann high_knees " +
+        "marschieren kniebeuge_seitschritt kniebeuge_knieheben boxhocke ausfallschritt_boxen knie_ellenbogen " +
+        "seil_klettern walkouts schultertippen baerengang burpee_ruhig laufen_stelle laufen_boxen sprint_shuffle " +
+        "mumienkicks hampelmann_sprint hasenhuepfer froschsprung ausfallsprung air_jacks skater squat_jacks anfersen " +
+        "seilspringen_ohne seitspruenge plank_jacks bergsteiger_diagonal bergsteiger_breit hocksprung donkey_kicks",
 )
 
 private val moveOf: Map<String, Move> = moveIds.flatMap { (move, ids) -> ids.split(' ').map { it to move } }.toMap()

@@ -36,26 +36,19 @@ data class HiitPhase(val kind: Kind, val round: Int, val secondsLeft: Int) {
 
     companion object {
         fun at(run: HiitRun, now: Long): HiitPhase {
-            val lead = run.startedAt + run.pausedTotal - (run.pausedAt ?: now)
-            if (lead > 0) return HiitPhase(Kind.VORLAUF, 0, ((lead + 999) / 1000).toInt())
-            val ms = run.elapsedMs(now)
-            val work = run.workSec * 1000L
-            val cycle = work + run.restSec * 1000L
-            val total = run.rounds * cycle - run.restSec * 1000L
-            if (ms >= total) return HiitPhase(Kind.FERTIG, run.rounds - 1, 0)
-            val round = (ms / cycle).toInt()
-            val inside = ms % cycle
-            return if (inside < work) {
-                HiitPhase(Kind.ARBEIT, round, ((work - inside + 999) / 1000).toInt())
-            } else {
-                HiitPhase(Kind.PAUSE, round, ((cycle - inside + 999) / 1000).toInt())
+            val at = run.position(now)
+            if (at < 0) return HiitPhase(Kind.VORLAUF, 0, ((-at + 999) / 1000).toInt())
+            var start = 0L
+            for (round in 0 until run.rounds) {
+                val workEnd = start + run.workSec * 1000L
+                if (at < workEnd) return HiitPhase(Kind.ARBEIT, round, ((workEnd - at + 999) / 1000).toInt())
+                start = workEnd + run.restAfter(round) * 1000L
+                if (at < start) return HiitPhase(Kind.PAUSE, round, ((start - at + 999) / 1000).toInt())
             }
+            return HiitPhase(Kind.FERTIG, run.rounds - 1, 0)
         }
     }
 }
-
-private fun name(data: AppData, exercises: List<String>, round: Int): String =
-    if (exercises.isEmpty()) "Arbeit" else data.exercise(exercises[round % exercises.size]).name
 
 /** Laufende Intervalle. Eingestellt und gestartet werden sie auf der Startseite. */
 @Composable
@@ -93,87 +86,11 @@ internal fun HiitSetup(vm: AppViewModel, a: Activity) {
             }
         }
     }
-    SmallButton("Übung hinzufügen", Modifier.fillMaxWidth(), Icons.PLUS) { vm.open(Screen.Library(LibraryMode.HIIT)) }
+    SmallButton("Übung hinzufügen", Modifier.fillMaxWidth(), Icons.PLUS) { vm.open(Screen.HiitPick(free = true)) }
 }
 
 @Composable
-private fun HiitRunning(vm: AppViewModel, run: HiitRun) {
-    val phase = HiitPhase.at(run, rememberNow(100))
-    val tone = remember {
-        try {
-            ToneGenerator(AudioManager.STREAM_ALARM, 90)
-        } catch (_: RuntimeException) {
-            null // Manche Geräte geben keinen Tongenerator frei, dann läuft das Training stumm weiter.
-        }
-    }
-    DisposableEffect(Unit) { onDispose { tone?.release() } }
-    LaunchedEffect(phase.kind, phase.round) {
-        when (phase.kind) {
-            HiitPhase.Kind.ARBEIT -> tone?.startTone(ToneGenerator.TONE_CDMA_HIGH_L, 500)
-            HiitPhase.Kind.PAUSE -> tone?.startTone(ToneGenerator.TONE_CDMA_LOW_L, 500)
-            HiitPhase.Kind.FERTIG -> vm.finishHiit(save = true)
-            HiitPhase.Kind.VORLAUF -> Unit
-        }
-    }
-    LaunchedEffect(phase.secondsLeft) {
-        if (phase.secondsLeft in 1..3 && run.pausedAt == null) tone?.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
-    }
-    val paused = run.pausedAt != null
-    Page(
-        vm.data.activity(run.activity).name,
-        onBack = { vm.sheet = { StopHiit(vm) } },
-        bottom = {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                SmallButton("Beenden", Modifier.width(104.dp), height = 60.dp, padding = 8.dp) { vm.sheet = { StopHiit(vm) } }
-                BigButton(if (paused) "Weiter" else "Anhalten", Modifier.weight(1f), C.Text, C.Nacht) { vm.toggleHiit() }
-            }
-        },
-    ) {
-        val work = phase.kind == HiitPhase.Kind.ARBEIT
-        Column(
-            Modifier.fillMaxWidth().heightIn(min = 300.dp).clip(RoundedCornerShape(28.dp)).background(if (work) C.Rot else C.Karte).padding(16.dp),
-            Arrangement.Center,
-            Alignment.CenterHorizontally,
-        ) {
-            T(if (phase.kind == HiitPhase.Kind.VORLAUF) "Gleich geht es los" else "Runde ${phase.round + 1} von ${run.rounds}", size = 18.sp, weight = FontWeight.SemiBold)
-            Num(clock(phase.secondsLeft.toLong()), size = 120.sp, weight = FontWeight.SemiBold)
-            val label = when (phase.kind) {
-                HiitPhase.Kind.ARBEIT -> name(vm.data, run.exercises, phase.round)
-                HiitPhase.Kind.VORLAUF -> name(vm.data, run.exercises, 0)
-                else -> "Pause"
-            }
-            T(if (paused) "Angehalten" else label, size = 26.sp, weight = FontWeight.SemiBold, align = TextAlign.Center)
-        }
-        val next = upcoming(vm.data, run, phase).take(3)
-        if (next.isNotEmpty()) {
-            Card(vertical = 8.dp) {
-                next.forEach { (label, seconds) ->
-                    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
-                        T(label, Modifier.weight(1f))
-                        Num(clock(seconds.toLong()), size = 20.sp, weight = FontWeight.SemiBold)
-                    }
-                }
-            }
-        }
-    }
-}
-
-/** Was nach der laufenden Phase kommt, Arbeit und Pausen im Wechsel. */
-private fun upcoming(data: AppData, run: HiitRun, phase: HiitPhase): List<Pair<String, Int>> {
-    val all = (0 until run.rounds).flatMap { r ->
-        listOf(name(data, run.exercises, r) to run.workSec, "Pause" to run.restSec)
-    }.dropLast(1)
-    val passed = when (phase.kind) {
-        HiitPhase.Kind.VORLAUF -> 0
-        HiitPhase.Kind.ARBEIT -> phase.round * 2 + 1
-        HiitPhase.Kind.PAUSE -> phase.round * 2 + 2
-        HiitPhase.Kind.FERTIG -> all.size
-    }
-    return all.drop(passed).filter { it.second > 0 }
-}
-
-@Composable
-private fun StopHiit(vm: AppViewModel) {
+internal fun StopHiit(vm: AppViewModel) {
     Heading("Intervalle beenden?")
     BigButton("Speichern und beenden") {
         vm.sheet = null

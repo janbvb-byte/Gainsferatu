@@ -49,6 +49,7 @@ Der `versionCode` der Handy-App muss immer höher sein als der der Uhr-App, sons
 - `Scale.kt`, `ScaleControl.kt`, `domain/ScaleTalk.kt`: Waage Beurer BF 720 über Bluetooth. Das Gespräch mit der Waage steckt in `ScaleTalk`,
   ohne Android und mit echten Paketen getestet. Der Ablauf ist aus openScale (GPL) nachgelesen, der Code ist eigener.
 - `domain/TrainingStats.kt`, `CycleStats.kt`: Verläufe, Muskelsätze, Bestwerte, Karten und Zyklen für die Seite Statistik
+- `data/Hiit.kt`, `domain/HiitMix.kt`, `ui/HiitScreens.kt`: HIIT-Übungen mit Stufe und leiser Variante, fertige Workouts, zufällige Mischung, Screens
 - `data/Activities.kt`: Katalog aller Trainingsarten mit Vorlage und MET-Werten (Compendium of Physical Activities 2024). Eine neue Art ist eine Zeile darin.
 - `domain/ActivityKcal.kt`, `ActivityStats.kt`: Kalorien je Art, Statistik über alle Trainings
 - `domain/Track.kt`, `Tracker.kt`: Weg, Tempo und Höhe aus GPS und Luftdruck, Vordergrunddienst für die Aufzeichnung

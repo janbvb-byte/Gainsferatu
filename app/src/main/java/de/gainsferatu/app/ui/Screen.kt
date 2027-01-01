@@ -5,7 +5,7 @@ import de.gainsferatu.app.data.Metric
 import de.gainsferatu.app.data.Muscle
 import de.gainsferatu.app.data.PlanDay
 
-enum class LibraryMode { STOEBERN, EINHEIT, TRAININGSTAG, HIIT, ZUORDNEN, ERSETZEN }
+enum class LibraryMode { STOEBERN, EINHEIT, TRAININGSTAG, ZUORDNEN, ERSETZEN }
 
 enum class PlaceUse { HEUTE, PLAN, BEARBEITEN }
 
@@ -42,6 +42,14 @@ sealed class Screen(val title: String) {
     data class SessionInfo(val sessionId: String) : Screen("Einheit")
     /** Laufende Intervalle. */
     data object Cardio : Screen("Intervalle")
+
+    /** Freie Intervalle mit eigenen Zeiten. */
+    data object HiitFree : Screen("Freie Intervalle")
+    data object HiitPlan : Screen("HIIT-Workout")
+    data object HiitEdit : Screen("Eigenes HIIT")
+
+    /** Übungen auswählen, für das eigene Workout oder die freien Intervalle. */
+    data class HiitPick(val free: Boolean) : Screen("HIIT-Übungen")
 
     /** Laufendes Training jeder anderen Art. */
     data object Live : Screen("Training läuft")

@@ -413,6 +413,85 @@ class AppFlowTest {
     }
 
     @Test
+    fun `HIIT-Workout ansehen, anpassen und trainieren`() {
+        rule.runOnUiThread { vm.showActivity("hiit") }
+        shot("70-hiit-start")
+        rule.onNodeWithText("Erste Nacht starten").assertIsDisplayed()
+        rule.onNodeWithText("Leise").performScrollTo().performClick()
+        rule.onNodeWithText("Mitternacht").assertDoesNotExist()
+        rule.onNodeWithText("Alle").performClick()
+        rule.onNodeWithText("Mitternacht").performScrollTo().performClick()
+        rule.onNodeWithText("45/15").performClick()
+        rule.onNodeWithText("Ohne Sprünge").performScrollTo()
+        shot("71-hiit-workout")
+        tap("Starten")
+        shot("72-hiit-vorlauf")
+        val run = vm.running.hiit!!
+        assertEquals(18, run.rounds)
+        assertEquals(45, run.workSec)
+        assertEquals("Mitternacht", vm.data.hiitLast!!.name)
+
+        rule.onNodeWithContentDescription("Pause überspringen").performClick()
+        shot("73-hiit-uebung")
+        rule.onNodeWithText("Übung 1 von 6").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Übung überspringen").performClick()
+        assertEquals(setOf(0), vm.running.hiit!!.skipped)
+        shot("74-hiit-pause")
+        tap("Leise Variante")
+        assertTrue("froschsprung" !in vm.running.hiit!!.exercises)
+        tap("+ 15 s Pause")
+        assertEquals(mapOf(0 to 15), vm.running.hiit!!.extraRest)
+        rule.onNodeWithContentDescription("Pause überspringen").performClick()
+        rule.onNodeWithText("Sumo-Kniebeuge").assertIsDisplayed()
+
+        // Eine Stunde weiter, der Bildschirm war am Ende aus.
+        rule.runOnUiThread {
+            val earlier = vm.running.copy(hiit = vm.running.hiit!!.let { it.copy(startedAt = it.startedAt - 3_600_000) })
+            AppViewModel::class.java.getDeclaredMethod("setRunning", earlier.javaClass).apply { isAccessible = true }.invoke(vm, earlier)
+            vm.finishHiit(save = true)
+        }
+        val session = vm.data.sessions.last()
+        assertEquals("Mitternacht", session.title)
+        assertEquals(17, session.moves.size)
+        assertTrue("${session.durationSec}", session.durationSec in 900..1100)
+        shot("75-hiit-fertig")
+        rule.runOnUiThread { vm.open(Screen.SessionInfo(session.id)) }
+        rule.onNodeWithText("Sumo-Kniebeuge").performScrollTo()
+        shot("76-hiit-einheit")
+    }
+
+    @Test
+    fun `Random mischt und wird zum eigenen Workout`() {
+        rule.runOnUiThread { vm.showActivity("hiit") }
+        rule.onNodeWithText("Schwer").performScrollTo().performClick()
+        val first = vm.hiitPlan!!
+        assertEquals("Random schwer", first.name)
+        shot("77-hiit-random")
+        tap("Neu mischen")
+        assertTrue(first.exercises != vm.hiitPlan!!.exercises)
+
+        tapIcon("Als eigenes Workout bearbeiten")
+        rule.onNodeWithContentDescription("Name").performTextReplacement("Sonnenaufgang")
+        shot("78-hiit-bauen")
+        rule.onNodeWithText("Zufall").performScrollTo().performClick()
+        assertEquals(11, vm.hiitEdit!!.exercises.size)
+        rule.runOnUiThread { vm.open(Screen.HiitPick(free = false)) }
+        rule.onNodeWithContentDescription("Suche").performTextInput("jacks")
+        rule.onNodeWithText("Air Jacks").performClick()
+        rule.onNodeWithText("Plank Jacks").performClick()
+        shot("79-hiit-auswahl")
+        tap("2 Übungen hinzufügen")
+        assertEquals(13, vm.hiitEdit!!.exercises.size)
+        tap("Speichern")
+        assertEquals("Sonnenaufgang", vm.data.hiitWorkouts.single().name)
+        assertEquals(Screen.HiitPlan, vm.screen)
+        tapIcon("Workout löschen")
+        assertTrue(vm.data.hiitWorkouts.isEmpty())
+        rule.runOnUiThread { vm.open(Screen.HiitFree) }
+        shot("80-hiit-frei")
+    }
+
+    @Test
     fun `Jede Uebung hat ihr Bild und die Quellen stehen in der App`() {
         val missing = vm.data.allExercises().filter { ExerciseImages.load(app, it.id, 1) == null }
         // Für diese fünf gibt es in der Quelle keine Zeichnung, sie zeigen das Muskelbild.

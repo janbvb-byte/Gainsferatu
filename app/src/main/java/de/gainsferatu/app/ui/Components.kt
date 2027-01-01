@@ -513,7 +513,9 @@ fun Page(
 ) = Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
     Row(Modifier.padding(top = 16.dp, bottom = 24.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
         IconButton(Icons.BACK, "Zurück", onClick = onBack)
-        Title(title, Modifier.weight(1f), 34.sp)
+        // Neben Knöpfen ist es eng, da bricht ein langes Wort sonst mitten durch.
+        val long = action != null && title.split(' ', '-').any { it.length > 9 }
+        Title(title, Modifier.weight(1f), if (long) 26.sp else 34.sp)
         action?.invoke()
     }
     ScrollArea(gap, content = content)
