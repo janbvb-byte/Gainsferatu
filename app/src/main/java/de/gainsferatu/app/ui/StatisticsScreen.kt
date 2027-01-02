@@ -73,13 +73,23 @@ fun StatisticsScreen(vm: AppViewModel) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), Arrangement.spacedBy(16.dp)) {
         Row(Modifier.fillMaxWidth().padding(top = 20.dp), verticalAlignment = Alignment.CenterVertically) {
             Title("Statistik", Modifier.weight(1f))
-            if (data.sessions.isNotEmpty()) IconButton(Icons.PLUS, "Karte hinzufügen") { vm.open(Screen.CardNew) }
+            if (data.settings.statActivity) {
+                IconButton(Icons.PLUS, "Training nachtragen") { vm.open(Screen.Entry(data.settings.activity)) }
+            } else if (data.sessions.isNotEmpty()) {
+                IconButton(Icons.PLUS, "Karte hinzufügen") { vm.open(Screen.CardNew) }
+            }
         }
         if (data.sessions.isEmpty()) {
             Tip("Nach deinem ersten Training zeige ich dir hier, wie du wächst.")
             return@Column
         }
+        Segmented(listOf("Kraft", "Aktivität"), if (data.settings.statActivity) 1 else 0, activeColor = C.Text) { i -> vm.settings { it.copy(statActivity = i == 1) } }
         SpanPicker(vm)
+        if (data.settings.statActivity) {
+            ActivityOverview(vm)
+            Spacer(Modifier.height(8.dp))
+            return@Column
+        }
         val cards = remember(data, today) { TrainingStats.cards(data, today) }
         val cycle = remember(data, today) { CycleStats.all(data, today).lastOrNull() }
         // Der Tipp steht nach dem Zyklus, ohne ihn nach der ersten Karte.

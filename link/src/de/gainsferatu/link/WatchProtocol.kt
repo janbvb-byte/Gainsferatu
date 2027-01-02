@@ -60,7 +60,14 @@ data class WatchTraining(
 
 /** Solange nicht [running], steht noch die Frage da, ob aufgewärmt wird. */
 @Serializable
-data class WatchWarmup(val running: Boolean, val minutes: Int, val kind: String)
+data class WatchWarmup(
+    val running: Boolean,
+    /** Aufgerundet, für Uhren bis 1.6.0. */
+    val minutes: Int,
+    val kind: String,
+    /** Genaue Dauer, seit 1.7.0. */
+    val seconds: Int? = null,
+)
 
 @Serializable
 data class WatchExercise(

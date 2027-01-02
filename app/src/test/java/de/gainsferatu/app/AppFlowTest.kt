@@ -3,60 +3,75 @@ package de.gainsferatu.app
 import android.app.AlarmManager
 import android.app.Application
 import android.content.Intent
+import android.content.pm.PackageInstaller
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Looper
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModelProvider
+import de.gainsferatu.app.data.Activities
 import de.gainsferatu.app.data.AppData
-import de.gainsferatu.app.data.StatSpan
-import de.gainsferatu.app.data.Metric
-import de.gainsferatu.app.data.CycleDay
-import de.gainsferatu.app.data.Cycle
-import de.gainsferatu.app.data.CardKind
 import de.gainsferatu.app.data.Backup
 import de.gainsferatu.app.data.BackupCodec
+import de.gainsferatu.app.data.CardKind
+import de.gainsferatu.app.data.Climb
 import de.gainsferatu.app.data.CoachLevel
+import de.gainsferatu.app.data.Cycle
+import de.gainsferatu.app.data.CycleDay
 import de.gainsferatu.app.data.DayStat
 import de.gainsferatu.app.data.Equipment
 import de.gainsferatu.app.data.Exercise
 import de.gainsferatu.app.data.Gear
+import de.gainsferatu.app.data.Intensity
 import de.gainsferatu.app.data.LoggedExercise
 import de.gainsferatu.app.data.LoggedSet
 import de.gainsferatu.app.data.Measurement
+import de.gainsferatu.app.data.Metric
 import de.gainsferatu.app.data.Muscle
 import de.gainsferatu.app.data.Place
 import de.gainsferatu.app.data.Plan
 import de.gainsferatu.app.data.PlanDay
 import de.gainsferatu.app.data.PlanItem
 import de.gainsferatu.app.data.SayKind
+import de.gainsferatu.app.data.ScaleProfile
 import de.gainsferatu.app.data.Session
+import de.gainsferatu.app.data.SessionKind
 import de.gainsferatu.app.data.SetKind
 import de.gainsferatu.app.data.SetState
 import de.gainsferatu.app.data.Source
 import de.gainsferatu.app.data.StarterPlans
+import de.gainsferatu.app.data.StatSpan
 import de.gainsferatu.app.data.Store
 import de.gainsferatu.app.data.Today
 import de.gainsferatu.app.domain.BodyValue
+import de.gainsferatu.app.domain.Fix
 import de.gainsferatu.app.domain.HealthFeed
 import de.gainsferatu.app.domain.HealthSnapshot
-import de.gainsferatu.app.domain.StepSource
+import de.gainsferatu.app.domain.HealthMerge
 import de.gainsferatu.app.domain.Rules
+import de.gainsferatu.app.domain.Release
+import de.gainsferatu.app.domain.ScaleGuest
+import de.gainsferatu.app.domain.ScaleReading
+import de.gainsferatu.app.domain.ScaleUser
+import de.gainsferatu.app.domain.StepSource
+import de.gainsferatu.app.domain.TrackCode
 import de.gainsferatu.app.domain.TrainingStats
 import de.gainsferatu.app.domain.WatchWorkout
 import de.gainsferatu.app.health.HealthGateway
@@ -67,6 +82,7 @@ import de.gainsferatu.app.ui.Screen
 import java.io.File
 import java.lang.reflect.Modifier
 import java.time.LocalDate
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -92,11 +108,15 @@ class AppFlowTest {
             // Kein Test spricht mit dem echten Health Connect oder dem Internet.
             AppViewModel.healthGateway = { FakeHealth }
             AppViewModel.watchGateway = { FakeWatch() }
+            FakeScale.reset()
+            AppViewModel.scaleGateway = { FakeScale }
             FloatingTimer.explained(RuntimeEnvironment.getApplication())
             FakeHealth.state = HealthState.KEIN_ZUGRIFF
             FakeHealth.mayReadBody = true
             FakeHealth.feed = HealthFeed()
             AppViewModel.download = { AlphaPage.html() }
+            FakeUpdates.reset()
+            Updater.source = FakeUpdates
             // Die Fabrik für ViewModels hält sonst die Application des vorigen Tests fest.
             ViewModelProvider.AndroidViewModelFactory::class.java.declaredFields
                 .filter { Modifier.isStatic(it.modifiers) && it.type == ViewModelProvider.AndroidViewModelFactory::class.java }
@@ -370,25 +390,23 @@ class AppFlowTest {
         assertTrue(vm.data.measurements.none { it.id == saved.id })
         rule.runOnUiThread { vm.open(Screen.ExerciseEdit()) }
         shot("24-eigene-uebung")
-        rule.runOnUiThread { vm.replace(Screen.Cardio) }
+        rule.runOnUiThread { vm.showActivity("hiit") }
         shot("25-hiit")
-        tap("Laufen")
-        rule.onNodeWithContentDescription("Strecke in km").performTextInput("5,2")
-        rule.onNodeWithContentDescription("Dauer in Minuten").performTextInput("28")
+        rule.runOnUiThread { vm.showActivity("laufen") }
+        tapIcon("Laufen nachtragen")
+        rule.onNodeWithText("Strecke").performScrollTo().performClick()
+        rule.onNodeWithContentDescription("Strecke in km").performTextReplacement("5,2")
+        rule.onNodeWithText("Übernehmen", substring = true).performClick()
         shot("26-lauf")
-        tap("Lauf speichern")
+        tap("Speichern")
         assertEquals(5.2, vm.data.sessions.last().distanceKm!!, 0.0)
         assertEquals(428, vm.data.sessions.last().kcal)
     }
 
     @Test
     fun `HIIT laeuft und speichert`() {
-        rule.mainClock.autoAdvance = false
-        rule.runOnUiThread {
-            vm.open(Screen.Cardio)
-            vm.startHiit()
-        }
-        rule.mainClock.advanceTimeBy(200)
+        rule.runOnUiThread { vm.startHiit() }
+        shot("25b-hiit-laeuft")
         rule.onNodeWithText("Gleich geht es los").assertIsDisplayed()
         val run = vm.running.hiit!!
         fun at(sec: Int) = de.gainsferatu.app.ui.HiitPhase.at(run, run.startedAt + sec * 1000L).let { Triple(it.kind.name, it.round, it.secondsLeft) }
@@ -400,13 +418,96 @@ class AppFlowTest {
     }
 
     @Test
+    fun `HIIT-Workout ansehen, anpassen und trainieren`() {
+        rule.runOnUiThread { vm.showActivity("hiit") }
+        shot("70-hiit-start")
+        rule.onNodeWithText("Erste Nacht starten").assertIsDisplayed()
+        rule.onNodeWithText("Leise").performScrollTo().performClick()
+        rule.onNodeWithText("Mitternacht").assertDoesNotExist()
+        rule.onNodeWithText("Alle").performClick()
+        rule.onNodeWithText("Mitternacht").performScrollTo().performClick()
+        rule.onNodeWithText("45/15").performClick()
+        rule.onNodeWithText("Ohne Sprünge").performScrollTo()
+        shot("71-hiit-workout")
+        tap("Starten")
+        shot("72-hiit-vorlauf")
+        val run = vm.running.hiit!!
+        assertEquals(18, run.rounds)
+        assertEquals(45, run.workSec)
+        assertEquals("Mitternacht", vm.data.hiitLast!!.name)
+
+        rule.onNodeWithContentDescription("Pause überspringen").performClick()
+        shot("73-hiit-uebung")
+        rule.onNodeWithText("Übung 1 von 6").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Übung überspringen").performClick()
+        assertEquals(setOf(0), vm.running.hiit!!.skipped)
+        shot("74-hiit-pause")
+        tap("Leise Variante")
+        assertTrue("froschsprung" !in vm.running.hiit!!.exercises)
+        tap("+ 15 s Pause")
+        assertEquals(mapOf(0 to 15), vm.running.hiit!!.extraRest)
+        rule.onNodeWithContentDescription("Pause überspringen").performClick()
+        rule.onNodeWithText("Sumo-Kniebeuge").assertIsDisplayed()
+
+        // Eine Stunde weiter, der Bildschirm war am Ende aus.
+        rule.runOnUiThread {
+            val earlier = vm.running.copy(hiit = vm.running.hiit!!.let { it.copy(startedAt = it.startedAt - 3_600_000) })
+            AppViewModel::class.java.getDeclaredMethod("setRunning", earlier.javaClass).apply { isAccessible = true }.invoke(vm, earlier)
+            vm.finishHiit(save = true)
+        }
+        val session = vm.data.sessions.last()
+        assertEquals("Mitternacht", session.title)
+        assertEquals(17, session.moves.size)
+        assertTrue("${session.durationSec}", session.durationSec in 900..1100)
+        shot("75-hiit-fertig")
+        rule.runOnUiThread { vm.open(Screen.SessionInfo(session.id)) }
+        rule.onNodeWithText("Sumo-Kniebeuge").performScrollTo()
+        shot("76-hiit-einheit")
+    }
+
+    @Test
+    fun `Random mischt und wird zum eigenen Workout`() {
+        rule.runOnUiThread { vm.showActivity("hiit") }
+        rule.onNodeWithText("Schwer").performScrollTo().performClick()
+        val first = vm.hiitPlan!!
+        assertEquals("Random schwer", first.name)
+        shot("77-hiit-random")
+        tap("Neu mischen")
+        assertTrue(first.exercises != vm.hiitPlan!!.exercises)
+
+        tapIcon("Als eigenes Workout bearbeiten")
+        rule.onNodeWithContentDescription("Name").performTextReplacement("Sonnenaufgang")
+        shot("78-hiit-bauen")
+        rule.onNodeWithText("Zufall").performScrollTo().performClick()
+        assertEquals(11, vm.hiitEdit!!.exercises.size)
+        rule.runOnUiThread { vm.open(Screen.HiitPick(free = false)) }
+        rule.onNodeWithContentDescription("Suche").performTextInput("jacks")
+        rule.onNodeWithText("Air Jacks").performClick()
+        rule.onNodeWithText("Plank Jacks").performClick()
+        shot("79-hiit-auswahl")
+        tap("2 Übungen hinzufügen")
+        assertEquals(13, vm.hiitEdit!!.exercises.size)
+        tap("Speichern")
+        assertEquals("Sonnenaufgang", vm.data.hiitWorkouts.single().name)
+        assertEquals(Screen.HiitPlan, vm.screen)
+        tapIcon("Workout löschen")
+        assertTrue(vm.data.hiitWorkouts.isEmpty())
+        rule.runOnUiThread { vm.open(Screen.HiitFree) }
+        shot("80-hiit-frei")
+    }
+
+    @Test
     fun `Jede Uebung hat ihr Bild und die Quellen stehen in der App`() {
         val missing = vm.data.allExercises().filter { ExerciseImages.load(app, it.id, 1) == null }
         // Für diese fünf gibt es in der Quelle keine Zeichnung, sie zeigen das Muskelbild.
         val noPicture = setOf("band_brustdruecken", "band_schulterdruecken", "band_seitheben", "band_curls", "band_trizeps")
         assertEquals(noPicture, missing.map { it.id }.toSet())
+        // Jans eigene Übungen bekommen ihr Bild über den Namen, andere eigene behalten das Muskelbild.
+        val own = Exercise("eigene-1", "Sit up, gespreitz ", Equipment.KOERPERGEWICHT, listOf(Muscle.BAUCH), custom = true)
+        assertEquals(2, ExerciseImages.positions(app, own).size)
+        assertEquals(0, ExerciseImages.positions(app, own.copy(name = "Etwas anderes")).size)
         val single = vm.data.allExercises().filter { it.id !in noPicture && ExerciseImages.load(app, it.id, 2) == null }
-        assertEquals(setOf("plank", "wandsitz", "dead_hang", "ab_wheel"), single.map { it.id }.toSet())
+        assertEquals(setOf("plank", "wandsitz", "dead_hang", "ab_wheel", "seitstuetz"), single.map { it.id }.toSet())
 
         rule.runOnUiThread { vm.open(Screen.ExerciseInfo("bankdruecken")) }
         rule.onNodeWithContentDescription("Bankdrücken, Position 2 von 2").assertExists()
@@ -457,13 +558,19 @@ class AppFlowTest {
 
     @Test
     fun `E-Mail-Knopf oeffnet E-Mail mit Screenshot`() {
+        // Ohne Adresse fragt er einmal danach.
+        tapIcon("Problem per E-Mail melden")
+        rule.onNodeWithContentDescription("E-Mail-Adresse").performTextInput("test@example.org")
+        shot("120-mail-adresse")
+        tap("Speichern")
+        assertNull(shadowOf(app).nextStartedActivity)
         tapIcon("Problem per E-Mail melden")
         rule.waitForIdle()
         shadowOf(Looper.getMainLooper()).idle()
         val intent = shadowOf(app).nextStartedActivity
         assertEquals(Intent.ACTION_SEND, intent.action)
         assertEquals("mailto", intent.selector!!.data!!.scheme)
-        assertEquals(listOf("Jan.b.v.b@googlemail.com"), intent.getStringArrayExtra(Intent.EXTRA_EMAIL)!!.toList())
+        assertEquals(listOf("test@example.org"), intent.getStringArrayExtra(Intent.EXTRA_EMAIL)!!.toList())
         assertEquals("Gainsferatu: Problem in „Training“", intent.getStringExtra(Intent.EXTRA_SUBJECT))
         assertTrue(intent.getStringExtra(Intent.EXTRA_TEXT)!!.contains("App-Version: ${BuildConfig.VERSION_NAME}"))
         @Suppress("DEPRECATION")
@@ -826,6 +933,72 @@ class AppFlowTest {
     @Test
     @Config(sdk = [35], qualifiers = "de-w360dp-h640dp-320dpi", fontScale = 1.3f)
     fun `Koerper auf kleinem Handy mit grosser Schrift`() = bodyTour("57")
+
+    // ---- Waage ----
+
+    private fun setUpScale() {
+        rule.runOnUiThread { vm.open(Screen.Scale) }
+        rule.onNodeWithContentDescription("Geburtstag").performTextInput("24.12.1990")
+        rule.onNodeWithContentDescription("Größe in cm").performTextInput("182")
+        tap("Mann")
+        rule.onAllNodesWithText("Waage verbinden").onLast().performScrollTo()
+        shot("80-waage-einrichten")
+        // Die Abfrage der Rechte zeigt Android selbst, sie ist hier übersprungen.
+        rule.runOnUiThread {
+            vm.scale.save(ScaleProfile(LocalDate.of(1990, 12, 24).toEpochDay(), 182, true))
+            vm.scale.connect()
+        }
+        rule.onNodeWithText("Suche die Waage …").assertIsDisplayed()
+        shot("81-waage-sucht")
+        rule.runOnUiThread { FakeScale.found() }
+    }
+
+    @Test
+    fun `Waage liefert Gewicht Fett Muskeln und Wasser`() {
+        setUpScale()
+        tap("Jetzt wiegen")
+        assertEquals(1, FakeScale.asked)
+        val reading = ScaleReading("waage-a", System.currentTimeMillis() - 60_000, 82.4, 17.8, 36.9, 58.9)
+        rule.runOnUiThread {
+            FakeScale.events.measured(reading)
+            FakeScale.events.measured(reading)
+        }
+        val saved = vm.data.measurements.single()
+        assertEquals(listOf(82.4, 17.8, 36.9, 58.9), listOf(saved.kg, saved.fatPct, saved.muscleKg, saved.waterPct))
+        assertEquals(Source.WAAGE, saved.source)
+        rule.onNodeWithText("Wasser").performScrollTo().assertIsDisplayed()
+        shot("82-waage-gemessen")
+        rule.onNodeWithText("Du bist dort P1", substring = true).performScrollTo()
+        shot("83-waage-unten")
+        rule.runOnUiThread { vm.replace(Screen.BodyData) }
+        rule.onNodeWithText("Verbunden").assertIsDisplayed()
+        shot("84-waage-koerperdaten")
+        // Dieselbe Messung aus der Beurer-App über Health Connect zählt nicht noch einmal.
+        val now = System.currentTimeMillis()
+        val merged = HealthMerge.apply(vm.data, HealthSnapshot(now - 3_600_000, now, weights = listOf(BodyValue("b", reading.at + 5000, 82.4, Source.HEALTH)), fats = listOf(BodyValue("f", reading.at + 5000, 17.8, Source.HEALTH))))
+        assertEquals(1, merged.measurements.size)
+        // Gelöscht bleibt gelöscht, auch wenn die Waage sie wieder schickt.
+        rule.runOnUiThread {
+            vm.deleteMeasurement(saved)
+            FakeScale.events.measured(reading)
+        }
+        assertTrue(vm.data.measurements.isEmpty())
+    }
+
+    @Test
+    fun `Schon angelegt auf der Waage`() {
+        FakeScale.guests = listOf(ScaleGuest(1, "JAN", LocalDate.of(1990, 12, 24)), ScaleGuest(2, "", null))
+        setUpScale()
+        shot("85-waage-auswahl")
+        rule.onNodeWithText("P1 JAN").performClick()
+        rule.onNodeWithContentDescription("PIN von P1 JAN").performTextReplacement("0815")
+        rule.onNodeWithText("Übernehmen", substring = true).performClick()
+        assertEquals(ScaleUser(1, 815), FakeScale.user)
+        rule.runOnUiThread { vm.scale.failed("Die Verbindung ist abgebrochen.") }
+        shot("86-waage-fehler")
+        rule.runOnUiThread { vm.scale.forget() }
+        rule.onNodeWithText("Geburtstag").assertIsDisplayed()
+    }
 
     // ---- Gainsferatu als Coach ----
 
@@ -1441,19 +1614,29 @@ class AppFlowTest {
     fun `Aufwaermen laeuft als Zeit herunter und merkt sich Dauer und Geraet`() {
         load()
         startWithWarmup()
-        rule.onNodeWithContentDescription("Dauer").assertIsDisplayed()
-        repeat(2) { tapIcon("Dauer erhöhen") }
+        rule.onNodeWithContentDescription("Minuten").assertIsDisplayed()
+        // 10:00, zurück auf 9:59 geht über die Minuten, dann zweimal hoch über die volle Minute.
+        tapIcon("Minuten verringern")
+        rule.runOnUiThread { vm.setWarmup(9 * 60 + 59) }
+        repeat(2) { tapIcon("Sekunden erhöhen") }
+        assertEquals(601, vm.data.settings.warmupSeconds)
+        repeat(2) { tapIcon("Minuten erhöhen") }
+        repeat(36) { tapIcon("Sekunden erhöhen") }
+        assertEquals(12 * 60 + 37, vm.data.settings.warmupSeconds)
+        shot("109-aufwaermen-sekunden")
         tap("Rudermaschine")
         val from = System.currentTimeMillis()
         tap("Ja, Zeit starten")
         shot("110-aufwaermen-laeuft")
-        assertTrue(vm.running.session!!.restEndsAt!! - from in 719_000L..725_000L)
+        assertTrue(vm.running.session!!.restEndsAt!! - from in 756_000L..762_000L)
         val alarms = shadowOf(app.getSystemService(AlarmManager::class.java))
         assertEquals(vm.running.session!!.restEndsAt, alarms.peekNextScheduledAlarm()!!.triggerAtMs)
         val before = vm.running.session!!.restEndsAt!!
         tap("−1 min")
         assertEquals(before - 60_000, vm.running.session!!.restEndsAt!!)
-        assertEquals(11, vm.data.settings.warmupMin)
+        tap("+10 s")
+        assertEquals(before - 50_000, vm.running.session!!.restEndsAt!!)
+        assertEquals(11 * 60 + 47, vm.data.settings.warmupSeconds)
         rule.runOnUiThread { vm.back() }
         shot("111-leiste-aufwaermen")
         rule.runOnUiThread { vm.openWorkout() }
@@ -1467,9 +1650,82 @@ class AppFlowTest {
         rule.runOnUiThread { vm.discardSession() }
         startWithWarmup()
         assertEquals("Rudermaschine", vm.data.settings.warmupKind.label)
-        assertEquals(11, vm.data.settings.warmupMin)
+        assertEquals(11 * 60 + 47, vm.data.settings.warmupSeconds)
         shot("112-aufwaermen-gemerkt")
     }
+
+    @Test
+    fun `Neue Version wird geladen, angeboten und nicht mitten im Training installiert`() {
+        wifi()
+        fun settle() = rule.waitUntil(10_000) { Updater.state.let { it !is UpdateState.Loading && it !is UpdateState.Checking } }
+        // Nichts Neues
+        rule.runOnUiThread { vm.open(Screen.Options) }
+        rule.onNodeWithText("Jetzt nachsehen").performScrollTo().performClick()
+        settle()
+        rule.onNodeWithText("Du hast die neueste Version", substring = true).assertExists()
+
+        FakeUpdates.offer(BuildConfig.VERSION_CODE + 1, "9.9.9")
+        runBlocking { Updater.check(app, byHand = true).join() }
+        rule.waitForIdle()
+        val ready = Updater.state as UpdateState.Ready
+        assertEquals("9.9.9", ready.release.versionName)
+        assertTrue(ready.file.exists())
+        shot("121-update-einstellungen")
+        rule.runOnUiThread { vm.tab(Screen.Training) }
+        rule.onNodeWithText("Version 9.9.9 ist da").assertIsDisplayed()
+        shot("122-update-leiste")
+        // Ein zweites Nachsehen lädt nicht noch einmal.
+        runBlocking { Updater.check(app, byHand = false).join() }
+        assertEquals(1, FakeUpdates.loads)
+
+        // Ohne Erlaubnis erklärt die App erst, was zu tun ist.
+        tap("Installieren")
+        rule.onNodeWithText("Darf Gainsferatu sich aktualisieren?").assertIsDisplayed()
+        shot("123-update-erlauben")
+        rule.runOnUiThread { vm.sheet = null }
+
+        // Offene App oder laufendes Training: nicht anfassen.
+        shadowOf(app.packageManager).setCanRequestPackageInstalls(true)
+        assertFalse(runBlocking { Updater.background(app) })
+        assertTrue(Updater.state is UpdateState.Ready)
+        RestAlarm.appVisible = false
+        assertTrue(Updater.quiet(app))
+        startFirst()
+        vm.flush()
+        assertFalse(Updater.quiet(app))
+        rule.onNodeWithText("Version 9.9.9 ist da").assertDoesNotExist()
+        rule.runOnUiThread { vm.discardSession() }
+        vm.flush()
+
+        assertTrue(runBlocking { Updater.background(app) })
+        assertTrue(Updater.state is UpdateState.Installing)
+        assertEquals(1, app.packageManager.packageInstaller.mySessions.size)
+        // Android will doch gefragt werden: Die Datei bleibt für den Knopf liegen.
+        Updater.result(app, Intent().putExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_PENDING_USER_ACTION))
+        rule.waitUntil(10_000) { Updater.state is UpdateState.Ready }
+        assertEquals(1, FakeUpdates.loads)
+    }
+
+    @Test
+    fun `Beschaedigtes Update wird verworfen und ohne Netz bleibt es still`() {
+        FakeUpdates.offer(BuildConfig.VERSION_CODE + 1, "9.9.9")
+        // Im Mobilfunknetz bleibt es beim Hinweis.
+        runBlocking { Updater.check(app, byHand = false).join() }
+        assertTrue(Updater.state is UpdateState.Available)
+        wifi()
+        FakeUpdates.broken = true
+        runBlocking { Updater.check(app, byHand = true).join() }
+        assertTrue((Updater.state as UpdateState.Failed).text.contains("beschädigt"))
+        assertTrue(File(app.filesDir, "update").listFiles()!!.isEmpty())
+        FakeUpdates.release = null
+        runBlocking { Updater.check(app, byHand = false).join() }
+        assertEquals(UpdateState.None(), Updater.state)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun wifi() = shadowOf(app.getSystemService(android.net.ConnectivityManager::class.java)).setActiveNetworkInfo(
+        org.robolectric.shadows.ShadowNetworkInfo.newInstance(android.net.NetworkInfo.DetailedState.CONNECTED, android.net.ConnectivityManager.TYPE_WIFI, 0, true, android.net.NetworkInfo.State.CONNECTED),
+    )
 
     private fun startWithWarmup() {
         rule.runOnUiThread { vm.start(vm.data.standardPlan!!, vm.data.standardPlan!!.days[0], false, null) }
@@ -1591,6 +1847,195 @@ class AppFlowTest {
             assertTrue(played.zipWithNext().all { (a, b) -> a != b })
         }
     }
+
+    // ---- Alle Trainingsarten ----
+
+    @Test
+    fun `Training gedrueckt halten waehlt die Art, die Startseite bleibt darauf`() {
+        rule.onAllNodesWithText("Training").onLast().performTouchInput { longClick() }
+        rule.onNodeWithText("Zuletzt").assertIsDisplayed()
+        shot("60-auswahl")
+        rule.onNodeWithContentDescription("Trainingsart suchen").performTextInput("wand")
+        rule.onNodeWithText("Wandern").performScrollTo().performClick()
+        assertEquals("wandern", vm.data.settings.activity)
+        rule.onNodeWithText("Wandern starten").assertIsDisplayed()
+        shot("61-wandern")
+        for (id in listOf("hiit", "yoga", "bouldern", "klettern", "schwimmen", "boxen", "kajak")) {
+            rule.runOnUiThread { vm.showActivity(id) }
+            shot("62-start-$id")
+        }
+        rule.runOnUiThread { vm.chooseActivity() }
+        rule.onNodeWithText("Eigene Art").performScrollTo().performClick()
+        rule.onNodeWithContentDescription("Name").performTextInput("Holz hacken")
+        tap("Hart")
+        shot("63-eigene-art")
+        tap("Anlegen")
+        assertEquals("Holz hacken", vm.data.activity(vm.data.settings.activity).name)
+        rule.onNodeWithText("Holz hacken starten").assertIsDisplayed()
+    }
+
+    @Test
+    fun `Nachtragen braucht nur Art und Dauer`() {
+        rule.runOnUiThread { vm.saveMeasurement(Measurement(at = 1, kg = 80.0)); vm.showActivity("yoga") }
+        tapIcon("Yoga nachtragen")
+        tapIcon("Dauer verringern")
+        shot("64-nachtragen")
+        tap("Speichern")
+        val yoga = vm.data.sessions.last()
+        assertEquals(listOf("yoga", "Yoga", 3300L, true, 198), listOf(yoga.activity, yoga.title, yoga.durationSec, yoga.byHand, yoga.kcal))
+        // Alles Weitere geht auch, und die Kalorien lassen sich überschreiben.
+        rule.runOnUiThread { vm.open(Screen.Entry("wandern")) }
+        rule.onNodeWithText("Wann").performScrollTo().performClick()
+        rule.onNodeWithContentDescription("Datum").performTextReplacement("1.2.2026")
+        rule.onNodeWithContentDescription("Uhrzeit").performTextReplacement("9:30")
+        shot("65-wann")
+        tap("Übernehmen")
+        rule.onNodeWithText("berechnet, antippen zum Ändern").performScrollTo().performClick()
+        rule.onNodeWithContentDescription("Kalorien").performTextReplacement("900")
+        rule.onNodeWithText("Übernehmen", substring = true).performClick()
+        tap("Speichern")
+        val tour = vm.data.sessions.last()
+        assertEquals(900, tour.kcal)
+        assertEquals(LocalDate.of(2026, 2, 1), Rules.date(tour.startedAt))
+        rule.runOnUiThread { vm.setIntensity(tour.id, Intensity.HART) }
+        assertEquals(900, vm.data.sessions.first { it.id == tour.id }.kcal)
+    }
+
+    @Test
+    fun `Wandern zeichnet Weg und Hoehe auf`() {
+        shadowOf(app).grantPermissions(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.POST_NOTIFICATIONS)
+        rule.runOnUiThread { vm.saveMeasurement(Measurement(at = 1, kg = 80.0)); vm.showActivity("wandern") }
+        tap("Wandern starten")
+        assertEquals(Screen.Live, vm.screen)
+        assertEquals(TrackService::class.java.name, shadowOf(app).nextStartedService.component!!.className)
+        val start = vm.running.live!!.startedAt
+        rule.runOnUiThread {
+            repeat(200) { i ->
+                Tracker.add(Fix(start + i * 10_000L, 47.5 + i * 0.0001, 11.0 + kotlin.math.sin(i / 20.0) * 0.004, 900.0, i * 1.0))
+            }
+        }
+        shot("66-wandern-laeuft")
+        rule.onNodeWithText("Höhe").assertExists()
+        // Verkleinern, die Leiste führt zurück, eine andere Art geht solange nicht.
+        tapIcon("Verkleinern")
+        rule.onNodeWithText("Wandern läuft").assertIsDisplayed()
+        rule.runOnUiThread { vm.chooseActivity() }
+        assertNull(vm.picker)
+        shot("67-leiste")
+        tap("Wandern läuft")
+        tap("Beenden")
+        tap("Speichern und beenden")
+        val s = vm.data.sessions.last()
+        assertEquals("wandern", s.activity)
+        assertTrue("${s.distanceKm}", s.distanceKm!! in 2.2..5.0)
+        assertTrue("${s.ascentM}", s.ascentM!! in 190..200)
+        assertTrue(TrackCode.decode(s.track!!).size > 50)
+        assertNull(vm.running.live)
+        shot("68-wandern-fertig")
+        tap("Fertig")
+        assertEquals(Screen.Training, vm.screen)
+    }
+
+    @Test
+    fun `Klettern, Schwimmen und Yoga laufen und speichern`() {
+        rule.runOnUiThread { vm.saveMeasurement(Measurement(at = 1, kg = 80.0)); vm.showActivity("bouldern") }
+        tap("Bouldern starten")
+        tapIcon("Grad erhöhen")
+        tapIcon("Versuche erhöhen")
+        rule.onAllNodesWithText("Geschafft").onLast().performScrollTo().performClick()
+        rule.onNodeWithText("Nicht geschafft").performScrollTo().performClick()
+        shot("69-bouldern")
+        rule.runOnUiThread { vm.finishLive(true) }
+        assertEquals(listOf(2 to true, 1 to false), vm.data.sessions.last().climbs.map { it.tries to it.done })
+        shot("70-bouldern-fertig")
+        rule.runOnUiThread { vm.closeSummary(); vm.showActivity("schwimmen") }
+        tap("Schwimmen starten")
+        tap("+4")
+        tap("+1")
+        shot("71-schwimmen")
+        rule.runOnUiThread { vm.finishLive(true) }
+        assertEquals(0.125, vm.data.sessions.last().distanceKm!!, 1e-9)
+        rule.runOnUiThread { vm.closeSummary(); vm.showActivity("yoga") }
+        tap("Yoga starten")
+        shot("72-yoga")
+        rule.runOnUiThread { vm.toggleLive() }
+        rule.onNodeWithText("Angehalten").assertIsDisplayed()
+        val count = vm.data.sessions.size
+        rule.runOnUiThread { vm.finishLive(false) }
+        assertEquals(count, vm.data.sessions.size)
+    }
+
+    @Test
+    fun `Statistik Aktivitaet zaehlt alles zusammen und jede Art fuer sich`() {
+        val now = System.currentTimeMillis()
+        fun s(id: String, back: Int, min: Int, kcal: Int, km: Double? = null, up: Int? = null) =
+            Session(kind = SessionKind.SPORT, title = Activities.byId.getValue(id).name, startedAt = now - back * Rules.DAY_MS - 3600_000, durationSec = min * 60L, kcal = kcal, activity = id, distanceKm = km, ascentM = up)
+        rule.runOnUiThread {
+            vm.import(Backup(exportedAt = now, data = history().let { d -> d.copy(sessions = d.sessions + listOf(
+                s("wandern", 1, 222, 1247, 12.4, 640), s("wandern", 9, 198, 819, 10.8, 170), s("wandern", 11, 150, 1094).copy(byHand = true),
+                s("bouldern", 3, 90, 700).copy(climbs = listOf(Climb("6B", 2), Climb("6A", 1), Climb("7A", 4, false))), s("yoga", 5, 40, 127),
+            )) }))
+            vm.tab(Screen.Statistics)
+        }
+        tap("Aktivität")
+        rule.onNodeWithText("Alle Trainings").assertIsDisplayed()
+        shot("73-statistik-aktivitaet")
+        rule.onNodeWithText("Bouldern 1×").performScrollTo()
+        shot("74-statistik-arten")
+        rule.onNodeWithText("Wandern 3×").performScrollTo().performClick()
+        assertEquals(Screen.StatActivity("wandern"), vm.screen)
+        shot("75-art")
+        rule.onNodeWithText("Größter Anstieg").performScrollTo().assertIsDisplayed()
+        rule.onAllNodesWithText("nachgetragen", substring = true).onFirst().performScrollTo()
+        shot("76-art-unten")
+        rule.runOnUiThread { vm.back(); vm.open(Screen.StatActivity("bouldern")) }
+        rule.onNodeWithText("Schwerster Grad").performScrollTo().assertIsDisplayed()
+        shot("77-art-bouldern")
+    }
+}
+
+/** Waage, die sofort antwortet. */
+internal object FakeScale : ScaleGateway {
+    override var paired = false
+    override var user: ScaleUser? = null
+    var guests = emptyList<ScaleGuest>()
+    var asked = 0
+    lateinit var events: ScaleEvents
+
+    fun reset() {
+        paired = false
+        user = null
+        guests = emptyList()
+        asked = 0
+    }
+
+    override fun allowed() = true
+    override fun bluetoothOn() = true
+    override fun connect(profile: ScaleProfile, events: ScaleEvents) {
+        this.events = events
+        events.state(ScaleState.SUCHT)
+    }
+
+    fun found() = if (guests.isEmpty()) register() else {
+        events.state(ScaleState.AUSWAHL)
+        events.choose(guests)
+    }
+
+    override fun register() = login(ScaleUser(1, 4711))
+    override fun login(user: ScaleUser) {
+        this.user = user
+        paired = true
+        events.state(ScaleState.BEREIT)
+    }
+
+    override fun measure() {
+        asked++
+    }
+
+    override fun close() = Unit
+    override fun forget() {
+        paired = false
+    }
 }
 
 internal object FakeHealth : HealthGateway {
@@ -1614,5 +2059,36 @@ internal object FakeHealth : HealthGateway {
             mayReadBody = mayReadBody,
             feed = feed,
         )
+    }
+}
+
+/** Öffentliches Repo ohne Netz. */
+private object FakeUpdates : UpdateSource {
+    var release: String? = null
+    var broken = false
+    var loads = 0
+    private val apk = ByteArray(200_000) { it.toByte() }
+
+    fun reset() {
+        release = null
+        broken = false
+        loads = 0
+        offer(BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME)
+        Updater.state = UpdateState.None()
+    }
+
+    fun offer(code: Int, name: String) {
+        val file = File.createTempFile("apk", null).apply { writeBytes(apk) }
+        release = """{"versionCode":$code,"versionName":"$name","apk":"apk/neu.apk","size":${apk.size},"sha256":"${Release.hash(file)}","notes":["Erste Neuerung","Zweite Neuerung"],"spaeter":1}"""
+        file.delete()
+    }
+
+    override fun text(url: String) = release ?: throw java.io.IOException("kein Netz")
+
+    override fun file(url: String, file: File, progress: (Long) -> Unit) {
+        assertEquals("https://raw.githubusercontent.com/janbvb-byte/Gainsferatur-App/main/apk/neu.apk", url)
+        loads++
+        file.writeBytes(if (broken) apk.copyOf(100) else apk)
+        progress(file.length())
     }
 }

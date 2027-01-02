@@ -202,6 +202,20 @@ object Icons {
     const val STEPS = "M8 4c2 0 3 2 3 4.5S10 13 8.5 13 6 11 6 8.5 6.5 4 8 4zM7 16h3v1.5a1.5 1.5 0 0 1 -3 0zM16 7c1.5 0 2 2 2 4.5S17 16 15.5 16 13 14 13 11.5 14.5 7 16 7zM14 19h3v.5a1.5 1.5 0 0 1 -3 0z"
     const val TAPE = "M3.5 11a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0 -11 0M7.5 11a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0 -3 0M9 16.5h12v-4M13 16.5v-2M17 16.5v-2"
     const val SCALE = "M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1 -1 1H5a1 1 0 0 1 -1 -1V5a1 1 0 0 1 1 -1zM8.5 11a4 4 0 0 1 7 0zM12 11l1-2"
+    const val HIKE = "M2 20l7-13 4.5 8L16 11l6 9zM6.8 11.2l2.2 1.6 2-1.8"
+    const val CLIMB = "M4 21l3-8-1-5 5-5 5 3 1 6 3 3v6M9.7 9a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0 -2.6 0M12.2 15a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0 -2.6 0M7.7 18.5a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0 -2.6 0"
+    const val BIKE = "M2.2 16a3.8 3.8 0 1 0 7.6 0a3.8 3.8 0 1 0 -7.6 0M14.2 16a3.8 3.8 0 1 0 7.6 0a3.8 3.8 0 1 0 -7.6 0M6 16l4-8h5l3 8M10 8l3.5 8H6M14.5 5H17"
+    const val SWIM = "M2 19c2 0 2-1.5 4-1.5S8 19 10 19s2-1.5 4-1.5S16 19 18 19s2-1.5 4-1.5M5 14l6-4-3-3 5-2 5 8M16.7 8a1.8 1.8 0 1 0 3.6 0a1.8 1.8 0 1 0 -3.6 0"
+    const val YOGA = "M10 5a2 2 0 1 0 4 0a2 2 0 1 0 -4 0M12 9v6M12 10l-6 5M12 10l6 5M4 20c4 0 6-2 8-5 2 3 4 5 8 5-5 1-11 1-16 0z"
+    const val BALL = "M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0M12 8l4 3-1.5 4.5h-5L8 11zM12 3v5M20.5 10L16 11M17 19l-2.5-3.5M7 19l2.5-3.5M3.5 10L8 11"
+    const val SNOW = "M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9M9.5 4.5L12 7l2.5-2.5M9.5 19.5L12 17l2.5 2.5"
+    const val BOX = "M7 20v-5c-2-1-3-3-3-5 0-4 3-6 7-6h3c3 0 5 2 5 5v2c0 2-1 3-2 4v5zM7 15h10M10 10h5"
+    const val WALK = "M11.2 4.5a1.8 1.8 0 1 0 3.6 0a1.8 1.8 0 1 0 -3.6 0M12 8l-1 6 3 3 1 4M11 14l-2 7M12 8l-4 2-1 4M12 8l3 4 3 1"
+    const val RACKET = "M4 8.5a5.5 6 0 1 0 11 0a5.5 6 0 1 0 -11 0M13 13.5L20 21M5 6.5h9M5 10.5h9M8 3v11.5M11.5 3v11.5"
+    const val ROW = "M3 17c3 2.5 15 2.5 18 0M8 5l8 11M6 4.5L9 6M12 10a2 2 0 1 0-.1 0"
+    const val TIMER = "M4 13a8 8 0 1 0 16 0a8 8 0 1 0 -16 0M12 9v4l2.5 2M9 2h6"
+    const val STAR = "M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9l-5.2 2.8 1-5.9L3.5 9.7l5.9-.8z"
+    const val GPS = "M6 12a6 6 0 1 0 12 0a6 6 0 1 0 -12 0M10.5 12a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0 -3 0M12 2v4M12 18v4M2 12h4M18 12h4"
     const val DRAG = "M5 9h14M5 15h14"
     const val PULSE = "M3 12h4l3-7 4 14 3-7h4"
 }
@@ -499,7 +513,9 @@ fun Page(
 ) = Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
     Row(Modifier.padding(top = 16.dp, bottom = 24.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
         IconButton(Icons.BACK, "Zurück", onClick = onBack)
-        Title(title, Modifier.weight(1f), 34.sp)
+        // Neben Knöpfen ist es eng, da bricht ein langes Wort sonst mitten durch.
+        val long = action != null && title.split(' ', '-').any { it.length > 9 }
+        Title(title, Modifier.weight(1f), if (long) 26.sp else 34.sp)
         action?.invoke()
     }
     ScrollArea(gap, content = content)

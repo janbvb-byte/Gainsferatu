@@ -1,6 +1,7 @@
 package de.gainsferatu.app
 
 import android.Manifest
+import android.bluetooth.BluetoothAdapter
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
@@ -16,8 +17,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -66,6 +69,9 @@ import androidx.core.net.toUri
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.PermissionController
 import de.gainsferatu.app.data.ActiveSession
+import de.gainsferatu.app.data.Activities
+import de.gainsferatu.app.data.LiveActivity
+import de.gainsferatu.app.data.Template
 import de.gainsferatu.app.data.BackupCodec
 import de.gainsferatu.app.data.BackupException
 import de.gainsferatu.app.data.SetKind
@@ -107,11 +113,16 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         RestAlarm.appVisible = true
         FloatingTimer.hide()
+        vm.resumeTracking()
         vm.syncHealth()
+        vm.scale.listen()
+        Updater.appShown(this)
     }
 
     override fun onStop() {
         RestAlarm.appVisible = false
+        Updater.appHidden()
+        vm.scale.close()
         vm.running.session?.let { s ->
             val ends = s.restEndsAt ?: return@let
             FloatingTimer.show(this, s.restStartedAt ?: ends, ends)
@@ -135,6 +146,16 @@ fun App(vm: AppViewModel, activity: ComponentActivity) {
     }
     val connect = {
         if (vm.health == HealthState.UPDATE) openHealthConnectStore(activity) else askHealth.launch(HealthConnect.PERMISSIONS)
+    }
+    val turnOnBluetooth = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        vm.scale.connect()
+    }
+    val askScale = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        when {
+            !vm.scale.allowed -> vm.scale.error = "Ohne die Erlaubnis für Geräte in der Nähe findet die App die Waage nicht. Du kannst sie in den Android-Einstellungen der App nachholen."
+            !vm.scale.bluetoothOn -> openPage(activity) { turnOnBluetooth.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) }
+            else -> vm.scale.connect()
+        }
     }
     val floatAccess = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (FloatingTimer.allowed(activity)) {
@@ -161,7 +182,7 @@ fun App(vm: AppViewModel, activity: ComponentActivity) {
             if (left <= 0) vm.restOver() else delay(left)
         }
     }
-    BackHandler(vm.sheet != null || vm.planMenu || vm.backStack.size > 1 || screen != Screen.Training) {
+    BackHandler(vm.sheet != null || vm.picker != null || vm.planMenu || vm.backStack.size > 1 || screen != Screen.Training) {
         if (screen == Screen.PlanEdit && vm.sheet == null) leavePlanEditor(vm) else vm.back()
     }
 
@@ -201,6 +222,7 @@ fun App(vm: AppViewModel, activity: ComponentActivity) {
                         Screen.Steps -> StepsScreen(vm)
                         Screen.Sport -> SportScreen(vm)
                         Screen.BodyData -> BodyDataScreen(vm)
+                        Screen.Scale -> ScaleScreen(vm) { askScale.launch(SCALE_PERMISSIONS) }
                         is Screen.Measure -> MeasureScreen(vm, screen.id)
                         is Screen.PlanImport -> PlanImportScreen(vm, screen.text) { pickPlan.launch(arrayOf("*/*")) }
                         Screen.HistoryImport -> HistoryImportScreen(vm) { pickPlan.launch(arrayOf("*/*")) }
@@ -214,6 +236,13 @@ fun App(vm: AppViewModel, activity: ComponentActivity) {
                         is Screen.Summary -> SummaryScreen(vm, screen)
                         is Screen.SessionInfo -> SessionInfoScreen(vm, screen.sessionId)
                         Screen.Cardio -> CardioScreen(vm)
+                        Screen.HiitFree -> HiitFreeScreen(vm)
+                        Screen.HiitPlan -> HiitPlanScreen(vm)
+                        Screen.HiitEdit -> HiitEditScreen(vm)
+                        is Screen.HiitPick -> HiitPickScreen(vm, screen.free)
+                        Screen.Live -> LiveScreen(vm)
+                        is Screen.Entry -> EntryScreen(vm, screen)
+                        is Screen.StatActivity -> StatActivityScreen(vm, screen.id)
                         Screen.Coach -> CoachScreen(vm)
                         is Screen.PlaceEdit -> PlaceEditScreen(vm, screen)
                         Screen.ImageSources -> ImageSourcesScreen(vm)
@@ -232,16 +261,24 @@ fun App(vm: AppViewModel, activity: ComponentActivity) {
                 MessageBar(vm, Modifier.align(Alignment.BottomCenter))
             }
             if (isTab) {
+                if (!vm.running.any) UpdateBar(vm)
                 vm.running.session?.let { RunningBar(vm, it) }
+                vm.running.live?.let { LiveBar(vm, it) }
                 TabBar(vm, screen)
             }
         }
         if (vm.planMenu && screen == Screen.Training) PlanMenu(vm)
+        vm.picker?.let { ActivityPicker(vm, it) }
         vm.sheet?.let { sheet -> SheetHost({ vm.sheet = null }) { sheet() } }
         if (vm.data.settings.mailButton) {
             MailButton(vm) {
-                Feedback.send(activity, screen.title) {
-                    vm.message = Message("Keine E-Mail-App gefunden. Richte zum Beispiel Gmail ein.")
+                val to = vm.data.settings.mailTo
+                if (to.isEmpty()) {
+                    vm.sheet = { MailToSheet(vm) }
+                } else {
+                    Feedback.send(activity, to, screen.title) {
+                        vm.message = Message("Keine E-Mail-App gefunden. Richte zum Beispiel Gmail ein.")
+                    }
                 }
             }
         }
@@ -290,7 +327,7 @@ private fun openHealthAccess(activity: ComponentActivity): Boolean = try {
 }
 
 /** Manche Hersteller bieten eine Einstellungsseite nicht an. Dann passiert einfach nichts. */
-internal fun openPage(activity: ComponentActivity, open: () -> Unit) {
+internal fun openPage(activity: android.app.Activity, open: () -> Unit) {
     try {
         open()
     } catch (_: ActivityNotFoundException) {
@@ -357,26 +394,60 @@ private fun RunningBar(vm: AppViewModel, s: ActiveSession) {
     }
 }
 
+/** Dasselbe für alle anderen Trainingsarten. */
+@Composable
+private fun LiveBar(vm: AppViewModel, l: LiveActivity) {
+    val a = vm.data.activity(l.activity)
+    val seconds = l.elapsedMs(rememberNow()) / 1000
+    val detail = when {
+        l.pausedAt != null -> "Angehalten"
+        a.gps -> "${oneDigit(Tracker.view.meters / 1000)} km"
+        a.template == Template.KLETTERN -> "${l.climbs.count { it.done }} geschafft"
+        a.template == Template.BAHNEN -> "${l.laps * l.laneM} m"
+        else -> l.intensity.label
+    }
+    Row(
+        Modifier.fillMaxWidth().background(C.Knopf).clickable(onClickLabel = "Zurück zum Training", role = Role.Button) { vm.openRunning() }
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+            .heightIn(min = 68.dp).padding(horizontal = 24.dp, vertical = 8.dp),
+        Arrangement.spacedBy(14.dp),
+        Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
+            T("${a.name} läuft", weight = FontWeight.SemiBold, maxLines = 1)
+            T(detail, size = 14.sp, color = C.Leise, maxLines = 1)
+        }
+        Num(clock(seconds), size = 28.sp, weight = FontWeight.SemiBold)
+        LineIcon(Icons.UP, 20.dp)
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TabBar(vm: AppViewModel, current: Screen) = Row(
     Modifier.fillMaxWidth().background(C.Karte).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
         .padding(horizontal = 16.dp),
 ) {
+    val a = vm.data.activity(vm.data.settings.activity)
     listOf(
-        Triple(Screen.Training, Icons.DUMBBELL, "Training"),
+        Triple(Screen.Training, activityIcon(a), if (a.id == Activities.STRENGTH) "Training" else a.name),
         Triple(Screen.Statistics, Icons.CHART, "Statistik"),
         Triple(Screen.Body, Icons.BODY, "Körper"),
     ).forEach { (screen, icon, label) ->
         val on = screen == current
         Column(
-            Modifier.weight(1f).clickable(role = Role.Tab) { vm.tab(screen) }.semantics { selected = on }.padding(top = 12.dp, bottom = 12.dp),
+            Modifier.weight(1f).combinedClickable(
+                role = Role.Tab,
+                onLongClickLabel = if (screen == Screen.Training) "Trainingsart wählen" else null,
+                onLongClick = if (screen == Screen.Training) ({ vm.chooseActivity() }) else null,
+            ) { vm.tab(screen) }.semantics { selected = on }.padding(top = 12.dp, bottom = 12.dp),
             Arrangement.spacedBy(4.dp),
             Alignment.CenterHorizontally,
         ) {
             Box(Modifier.size(60.dp, 32.dp).background(if (on) C.Bedien else Color.Transparent, RoundedCornerShape(16.dp)), Alignment.Center) {
                 LineIcon(icon, color = if (on) C.Text else C.Leise)
             }
-            T(label, size = 13.sp, color = if (on) C.Text else C.Leise, weight = if (on) FontWeight.SemiBold else FontWeight.Medium)
+            T(label, size = 13.sp, maxLines = 1, color = if (on) C.Text else C.Leise, weight = if (on) FontWeight.SemiBold else FontWeight.Medium)
         }
     }
 }
@@ -390,7 +461,7 @@ private fun MessageBar(vm: AppViewModel, modifier: Modifier) {
     }
     Row(
         // Der Hauptknopf unten bleibt frei. Die drei Bereiche haben dort keinen, solange es einen Plan gibt.
-        modifier.padding(start = 24.dp, end = 24.dp, bottom = if (vm.screen == Screen.Statistics || vm.screen == Screen.Body || (vm.screen == Screen.Training && vm.data.standardPlan?.days?.isNotEmpty() == true)) 16.dp else 104.dp).fillMaxWidth().shadow(8.dp, RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp))
+        modifier.padding(start = 24.dp, end = 24.dp, bottom = if (vm.screen == Screen.Statistics || vm.screen == Screen.Body || (vm.screen == Screen.Training && vm.data.settings.activity == Activities.STRENGTH && vm.data.standardPlan?.days?.isNotEmpty() == true)) 16.dp else 104.dp).fillMaxWidth().shadow(8.dp, RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp))
             .background(C.Text).padding(start = 18.dp, end = 6.dp).heightIn(min = 60.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

@@ -37,7 +37,31 @@ object ExerciseImages {
         override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4
     }
 
-    /** Halteübungen haben nur eine Position, eigene Übungen gar kein Bild. */
+    /** Bilder für eigene Übungen. Ihre Kennung ist zufällig, deshalb zählt der Name, auch in Jans Schreibweise. */
+    private val own = mapOf(
+        "Rudern (Widerstandsband)" to "eigen_rudern_band",
+        "Überzug Kurzhantel (Widerstandsband)" to "eigen_ueberzug_kh_band",
+        "Trizepsdrücken (Widerstandsband)" to "eigen_trizeps_band",
+        "Sit up, gespreitz" to "eigen_situp_gespreizt",
+        "Sit up, gespreizt" to "eigen_situp_gespreizt",
+        "French Skullcrushers" to "eigen_skullcrusher",
+        "Sitliche sit-ups" to "eigen_situp_seitlich",
+        "Seitliche Sit-ups" to "eigen_situp_seitlich",
+        "Narrow Chest Press" to "eigen_narrow_chest_press",
+        "Überzug am Widerstandsband" to "eigen_ueberzug_band",
+    ).mapKeys { plain(it.key) }
+
+    /** Groß und klein, Leerraum und Satzzeichen sind beim Vergleich egal. */
+    private fun plain(name: String) = name.lowercase().filter { it.isLetterOrDigit() }
+
+    /** Name der Zeichnung. Eigene Übungen ohne passenden Namen haben keine. */
+    fun picture(exercise: Exercise): String = if (exercise.custom) own[plain(exercise.name)] ?: exercise.id else exercise.id
+
+    /** Alle Positionen, die es gibt. */
+    fun positions(context: Context, exercise: Exercise): List<ImageBitmap> =
+        picture(exercise).let { id -> listOfNotNull(load(context, id, 1), load(context, id, 2)) }
+
+    /** Halteübungen haben nur eine Position. */
     fun load(context: Context, id: String, position: Int, small: Boolean = false): ImageBitmap? {
         val key = "${id}_$position"
         val cacheKey = if (small) "$key-klein" else key
@@ -56,8 +80,9 @@ object ExerciseImages {
 @Composable
 fun ExercisePicture(exercise: Exercise, size: Dp = 72.dp, inset: Dp = 4.dp, background: Color = C.Knopf) {
     val context = LocalContext.current
-    val image = remember(exercise.id) {
-        ExerciseImages.load(context, exercise.id, 2, small = true) ?: ExerciseImages.load(context, exercise.id, 1, small = true)
+    val id = ExerciseImages.picture(exercise)
+    val image = remember(id) {
+        ExerciseImages.load(context, id, 2, small = true) ?: ExerciseImages.load(context, id, 1, small = true)
     }
     if (image == null) {
         ExerciseThumb(exercise, size)
@@ -72,7 +97,7 @@ fun ExercisePicture(exercise: Exercise, size: Dp = 72.dp, inset: Dp = 4.dp, back
 @Composable
 fun ExercisePositions(exercise: Exercise) {
     val context = LocalContext.current
-    val images = remember(exercise.id) { listOfNotNull(ExerciseImages.load(context, exercise.id, 1), ExerciseImages.load(context, exercise.id, 2)) }
+    val images = remember(ExerciseImages.picture(exercise)) { ExerciseImages.positions(context, exercise) }
     if (images.isEmpty()) return
     Card {
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)) {
@@ -98,7 +123,7 @@ private val sources = listOf(
 fun ImageSourcesScreen(vm: AppViewModel) {
     val links = LocalUriHandler.current
     Page("Bildquellen", onBack = { vm.back() }) {
-        T("Übungsbilder: Everkinetic und Workout Guide (Bryl Lim), CC BY-SA 4.0, bearbeitet.")
+        T("Die Bilder mit Gainsferatu sind für diese App entstanden. Alle anderen Übungsbilder: Everkinetic und Workout Guide (Bryl Lim), CC BY-SA 4.0, bearbeitet.")
         Card(gap = 4.dp) {
             sources.forEach { (name, url) ->
                 MenuRow(Icons.LINK, name) {
@@ -112,7 +137,7 @@ fun ImageSourcesScreen(vm: AppViewModel) {
         }
         T(
             "Geändert wurden Strichstärke, Farbe und Zuschnitt. Thruster und Umsetzen sind aus Bildern anderer Übungen zusammengesetzt. " +
-                "Du darfst die Bilder unter derselben Lizenz weitergeben.",
+                "Du darfst diese Bilder unter derselben Lizenz weitergeben.",
             size = 15.sp, color = C.Leise,
         )
     }

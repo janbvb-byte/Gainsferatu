@@ -213,6 +213,9 @@ enum class SessionKind {
 
     /** Training, das nur die Uhr aufgezeichnet hat. Es hat keine Sätze und zählt deshalb nicht für Steigerung und Deload. */
     UHR,
+
+    /** Selbst aufgezeichnet oder nachgetragen, alles außer Sätzen, HIIT und Laufen. Die Art steht in [Session.activity]. */
+    SPORT,
 }
 
 @Serializable
@@ -240,6 +243,25 @@ data class Session(
     val warmupSec: Int = 0,
     val warmupKind: WarmupKind? = null,
     val feedback: Feedback? = null,
+    /** Trainingsart aus [Activities]. Null bei alten Einheiten und solchen von der Uhr, dann zählen [kind] und [title]. */
+    val activity: String? = null,
+    val intensity: Intensity? = null,
+    /** Kalorien von Hand eingetragen. Dann ersetzt sie weder die Rechnung noch die Uhr. */
+    val ownKcal: Boolean = false,
+    val byHand: Boolean = false,
+    val ascentM: Int? = null,
+    val descentM: Int? = null,
+    val maxAltM: Int? = null,
+    val packKg: Double? = null,
+    val laneM: Int? = null,
+    val laps: Int? = null,
+    val climbs: List<Climb> = emptyList(),
+    /** Der Weg, siehe TrackCode. */
+    val track: String? = null,
+    val downhillSec: Long? = null,
+    val note: String = "",
+    /** Gemachte Übungen eines HIIT in ihrer Reihenfolge, eine je Intervall. */
+    val moves: List<String> = emptyList(),
 )
 
 @Serializable
@@ -255,6 +277,7 @@ data class Measurement(
     val chest: Double? = null,
     val arm: Double? = null,
     val thigh: Double? = null,
+    val waterPct: Double? = null,
 )
 
 /** Tageswerte aus Health Connect. */
@@ -282,6 +305,17 @@ enum class RepMax(val label: String, private val reps: Int) {
     fun of(oneRepMax: Double): Double = if (reps == 1) oneRepMax else oneRepMax / (1 + reps / 30.0)
 }
 
+/** Was die Waage über dich wissen muss, sonst rechnet sie Fett und Muskeln falsch aus. */
+@Serializable
+data class ScaleProfile(
+    /** Geburtstag als Epoch-Tag. */
+    val birth: Long,
+    val heightCm: Int,
+    val male: Boolean,
+    /** 1 (gar nicht) bis 5 (täglich mindestens eine Stunde), so zählt die Waage. */
+    val activity: Int = 4,
+)
+
 @Serializable
 data class Settings(
     val incUpper: Double = 2.5,
@@ -298,8 +332,12 @@ data class Settings(
     /** Was beim Aufwärmen zuletzt gewählt war. */
     val warmup: Boolean = true,
     val warmupMin: Int = 10,
+    /** Genaue Dauer in Sekunden. Bis 1.6.0 gab es nur ganze Minuten, dann ist das Feld leer. */
+    val warmupLength: Int? = null,
     val warmupKind: WarmupKind = WarmupKind.LAUFEN,
     val mailButton: Boolean = true,
+    /** Wohin der E-Mail-Knopf schreibt. Steht nur hier und nicht im Code, weil die APK öffentlich ist. */
+    val mailTo: String = "",
     /** Senkrechte Position des E-Mail-Knopfs, 0 oben bis 1 unten. */
     val mailButtonPos: Float = 0.24f,
     val coach: CoachLevel = CoachLevel.NORMAL,
@@ -313,7 +351,18 @@ data class Settings(
     val hiitRest: Int = 20,
     val hiitHard: Boolean = false,
     val hiitExercises: List<String> = listOf("burpees", "kniebeugensprung", "bergsteiger", "liegestuetz"),
-)
+    /** Trainingsart, die der erste Reiter zeigt. */
+    val activity: String = Activities.STRENGTH,
+    /** Die Statistik zeigt alle Trainings statt der Kraftwerte. */
+    val statActivity: Boolean = false,
+    /** Klettern am Seil nach der französischen Skala statt UIAA. */
+    val frenchGrades: Boolean = false,
+    val laneM: Int = 25,
+    val packKg: Double = 0.0,
+    val scale: ScaleProfile? = null,
+) {
+    val warmupSeconds: Int get() = warmupLength ?: (warmupMin * 60)
+}
 
 @Serializable
 data class AppData(
@@ -332,6 +381,11 @@ data class AppData(
     val cycles: List<Cycle> = emptyList(),
     /** Einheit, deren Abschluss noch offen ist. So kommen die Fragen auch, wenn auf der Uhr abgeschlossen wurde. */
     val openSummary: String? = null,
+    val customActivities: List<CustomActivity> = emptyList(),
+    /** Eigene HIIT-Workouts. Die mitgelieferten stehen in [HiitWorkouts]. */
+    val hiitWorkouts: List<HiitWorkout> = emptyList(),
+    /** Zuletzt gestartetes HIIT-Workout samt Anpassungen. */
+    val hiitLast: HiitWorkout? = null,
 ) {
     val standardPlan: Plan? get() = plans.firstOrNull { it.id == standardPlanId } ?: plans.firstOrNull()
     val bodyKg: Double? get() = measurements.filter { it.kg != null }.maxByOrNull { it.at }?.kg
@@ -340,6 +394,9 @@ data class AppData(
         customExercises.firstOrNull { it.id == id }
             ?: Catalog.byId[id]
             ?: Exercise(id, "Unbekannte Übung", Equipment.GERAET, listOf(Muscle.BRUST))
+
+    fun activity(id: String): Activity =
+        Activities.byId[id] ?: customActivities.firstOrNull { it.id == id }?.let(Activities::of) ?: Activities.byId.getValue(Activities.STRENGTH)
 
     /** Der Ort, an dem ein Trainingstag laut Plan stattfindet. */
     fun planPlace(plan: Plan, day: PlanDay? = null): Place =
@@ -476,6 +533,7 @@ data class ActiveSession(
 @Serializable
 data class HiitRun(
     val startedAt: Long,
+    /** Anzahl aller Intervalle. */
     val rounds: Int,
     val workSec: Int,
     val restSec: Int,
@@ -483,13 +541,40 @@ data class HiitRun(
     val exercises: List<String>,
     val pausedAt: Long? = null,
     val pausedTotal: Long = 0,
+    val activity: String = Activities.HIIT,
+    /** Name des Workouts. Null bei freien Intervallen. */
+    val name: String? = null,
+    /** Übungen je Durchgang, 0 bei freien Intervallen. */
+    val perRound: Int = 0,
+    val intensity: Intensity = if (hard) Intensity.HART else Intensity.MITTEL,
+    /** Übersprungene Zeit. Sie schiebt den Ablauf vor, zählt aber nicht als Training. */
+    val jumpedMs: Long = 0,
+    /** Übersprungene Intervalle. */
+    val skipped: Set<Int> = emptySet(),
+    /** Verlängerte Pausen in Sekunden, nach dem Intervall davor. */
+    val extraRest: Map<Int, Int> = emptyMap(),
 ) {
+    /** Trainierte Zeit. */
     fun elapsedMs(now: Long): Long = ((pausedAt ?: now) - startedAt - pausedTotal).coerceAtLeast(0)
+
+    /** Stelle im Ablauf. Vor dem Start negativ. */
+    fun position(now: Long): Long = (pausedAt ?: now) - startedAt - pausedTotal + jumpedMs
+
+    fun restAfter(round: Int): Int = if (round >= rounds - 1) 0 else restSec + (extraRest[round] ?: 0)
+
+    /** Beginn eines Intervalls im Ablauf, in Millisekunden. */
+    fun startOf(round: Int): Long = (0 until round).sumOf { workSec + restAfter(it) } * 1000L
+
+    val totalMs: Long get() = startOf(rounds - 1) + workSec * 1000L
+
+    fun exerciseAt(round: Int): String? = if (exercises.isEmpty()) null else exercises[round % exercises.size]
 }
 
 /** Alles, was gerade läuft. Liegt in einer eigenen kleinen Datei und wird nach jedem Satz gesichert. */
 @Serializable
-data class Running(val session: ActiveSession? = null, val hiit: HiitRun? = null)
+data class Running(val session: ActiveSession? = null, val hiit: HiitRun? = null, val live: LiveActivity? = null) {
+    val any: Boolean get() = session != null || hiit != null || live != null
+}
 
 /** Inhalt der Umzugsdatei: Pläne, Verlauf, Übungen, Körperdaten, Einstellungen und laufende Einheit. */
 @Serializable
@@ -502,6 +587,6 @@ data class Backup(
 ) {
     companion object {
         const val APP = "gainsferatu"
-        const val VERSION = 8
+        const val VERSION = 11
     }
 }

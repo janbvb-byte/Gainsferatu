@@ -15,8 +15,11 @@ android {
         targetSdk = 36
         // Immer 1000 höher als bei :wear. Beide Apps heißen für Android gleich, und eine niedrigere Nummer lehnt es ab:
         // So kann die Uhr-APK am Handy nicht mehr aus Versehen diese App ersetzen.
-        versionCode = 1023
-        versionName = "1.3.0"
+        versionCode = (findProperty("testCode") as String?)?.toInt() ?: 1028
+        versionName = "1.7.0"
+        // Öffentliches Repo nur mit APKs, siehe README. Zum Ausprobieren mit -PupdateUrl=... auf einen eigenen Server umlenkbar.
+        manifestPlaceholders["cleartext"] = findProperty("updateUrl")?.toString()?.startsWith("http:") == true
+        buildConfigField("String", "UPDATE_URL", "\"${findProperty("updateUrl") ?: "https://raw.githubusercontent.com/janbvb-byte/Gainsferatur-App/main/version.json"}\"")
     }
 
     signingConfigs {

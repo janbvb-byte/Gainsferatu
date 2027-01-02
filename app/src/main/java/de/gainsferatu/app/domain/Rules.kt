@@ -291,12 +291,6 @@ object Rules {
         return (met * body * durationSec / 3600.0).roundToInt()
     }
 
-    fun hiitKcal(bodyKg: Double?, hard: Boolean, durationSec: Long): Int? =
-        bodyKg?.let { ((if (hard) 11.0 else 7.0) * it * durationSec / 3600.0).roundToInt() }
-
-    /** Laufen kostet überschlägig 1 kcal je Kilogramm und Kilometer, fast unabhängig vom Tempo. */
-    fun runKcal(bodyKg: Double?, km: Double): Int? = bodyKg?.let { (it * km).roundToInt() }
-
     // ---- Wochenstatistik ----
 
     fun weekSessions(data: AppData, monday: LocalDate): List<Session> =

@@ -1,5 +1,6 @@
 package de.gainsferatu.app.domain
 
+import de.gainsferatu.app.data.Activities
 import de.gainsferatu.app.data.AppData
 import de.gainsferatu.app.data.Running
 import de.gainsferatu.app.data.SessionKind
@@ -43,11 +44,11 @@ object PlanShare {
                 else -> plan.nextDay.coerceIn(plan.days.indices)
             },
             deloadWeeks = plan?.let { p -> (0..WEEKS_AHEAD).map(monday::plusWeeks).filter { Rules.isDeloadWeek(p, it) }.map(LocalDate::toEpochDay) }.orEmpty(),
-            running = live?.title ?: "HIIT".takeIf { running.hiit != null },
+            running = live?.title ?: (running.hiit?.activity ?: running.live?.activity)?.let { data.activity(it).name },
             // Aufzeichnungen der Uhr fehlen hier, die liest Nomnomicron selbst aus Health Connect.
             done = data.sessions.filter { !it.skipped && it.kind != SessionKind.UHR && Rules.date(it.startedAt) >= first }
                 .sortedBy { it.startedAt }
-                .map { SharedSession(Rules.date(it.startedAt).toEpochDay(), it.title, it.kind == SessionKind.KRAFT, it.kcal) },
+                .map { SharedSession(Rules.date(it.startedAt).toEpochDay(), it.title, Activities.of(it).id == Activities.STRENGTH, it.kcal) },
         )
     }
 }

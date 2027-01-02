@@ -35,7 +35,7 @@ object WatchView {
             set = item?.let { set(data, it) },
             restStartedAt = s.restStartedAt,
             restEndsAt = s.restEndsAt,
-            warmup = s.warmup?.let { WatchWarmup(it.startedAt != null, data.settings.warmupMin, data.settings.warmupKind.label) },
+            warmup = s.warmup?.let { WatchWarmup(it.startedAt != null, data.settings.warmupMin, data.settings.warmupKind.label, data.settings.warmupSeconds) },
         )
     }
 

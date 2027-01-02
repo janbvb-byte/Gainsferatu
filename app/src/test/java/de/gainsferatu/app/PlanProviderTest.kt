@@ -5,6 +5,7 @@ import android.content.pm.PermissionInfo
 import android.net.Uri
 import de.gainsferatu.app.data.ActiveSession
 import de.gainsferatu.app.data.AppData
+import de.gainsferatu.app.data.LiveActivity
 import de.gainsferatu.app.data.Plan
 import de.gainsferatu.app.data.PlanDay
 import de.gainsferatu.app.data.Running
@@ -76,6 +77,15 @@ class PlanProviderTest {
         val shared = PlanShare.of(data, live, today)
         assertEquals("Legs", shared.running)
         assertEquals(0, shared.next)
+    }
+
+    @Test
+    fun andereTrainingsartenKommenMitNamenAn() {
+        val hike = Session(title = "Wandern", startedAt = at(0), kind = SessionKind.SPORT, activity = "wandern", kcal = 900)
+        val gym = Session(title = "Kraft", startedAt = at(1), kind = SessionKind.SPORT, activity = "kraft", kcal = 300)
+        val shared = PlanShare.of(data.copy(sessions = listOf(hike, gym)), Running(live = LiveActivity(activity = "yoga", startedAt = at(0))), today)
+        assertEquals("Yoga", shared.running)
+        assertEquals(listOf("Kraft" to true, "Wandern" to false), shared.done.map { it.title to it.strength })
     }
 
     /** Diese Namen liest Nomnomicron. Sie dürfen sich nicht ändern. */

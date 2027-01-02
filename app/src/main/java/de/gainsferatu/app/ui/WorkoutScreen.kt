@@ -52,6 +52,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -194,22 +197,36 @@ private fun DiscardSheet(vm: AppViewModel) {
     SmallButton("Abbrechen", Modifier.fillMaxWidth()) { vm.sheet = null }
 }
 
+private val STRIP_GAP = 10.dp
+
+/** Strich unter den Bildern eines Supersatzes. Er überbrückt die Lücke zum Partner, so gehören sie sichtbar zusammen. */
+private fun Modifier.supersetLine(index: Int, group: IntRange) = drawBehind {
+    if (group.first == group.last) return@drawBehind
+    val y = size.height - 2.dp.toPx()
+    val from = if (index == group.first) 6.dp.toPx() else -STRIP_GAP.toPx() / 2
+    val to = size.width + if (index == group.last) -6.dp.toPx() else STRIP_GAP.toPx() / 2
+    drawLine(C.Lachs, Offset(from, y), Offset(to, y), 3.dp.toPx(), StrokeCap.Round)
+}.padding(bottom = 9.dp)
+
 @Composable
 private fun ExerciseStrip(vm: AppViewModel, s: ActiveSession) {
     val list = rememberLazyListState((s.current - 2).coerceAtLeast(0))
     LaunchedEffect(s.current, s.items.size) { list.animateScrollToItem((s.current - 2).coerceAtLeast(0)) }
-    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-        LazyRow(Modifier.weight(1f), list, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    val joined = s.items.indices.any { s.supersetOf(it).count() > 1 }
+    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+        LazyRow(Modifier.weight(1f), list, horizontalArrangement = Arrangement.spacedBy(STRIP_GAP)) {
             itemsIndexed(s.items, key = { _, it -> it.id }) { i, item ->
                 val exercise = vm.data.exercise(item.exerciseId)
                 val on = i == s.current
                 val state = if (item.skipped) ", ausgelassen" else if (item.done) ", fertig" else ""
+                val group = s.supersetOf(i)
                 Box(
-                    Modifier.size(58.dp).clip(RoundedCornerShape(15.dp))
+                    (if (joined) Modifier.supersetLine(i, group) else Modifier).size(58.dp).clip(RoundedCornerShape(15.dp))
                         .then(if (on) Modifier.border(2.dp, C.Text, RoundedCornerShape(15.dp)) else Modifier)
                         .clickable(role = Role.Tab) { vm.select(i) }
                         .semantics {
                             contentDescription = exercise.name + state
+                            if (group.first != group.last) stateDescription = "Supersatz"
                             selected = on
                         },
                     Alignment.Center,
@@ -225,7 +242,7 @@ private fun ExerciseStrip(vm: AppViewModel, s: ActiveSession) {
             }
         }
         Box(
-            Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)).background(C.Karte)
+            Modifier.padding(top = 5.dp).size(48.dp).clip(RoundedCornerShape(12.dp)).background(C.Karte)
                 .clickable(role = Role.Button) { vm.open(Screen.Library(LibraryMode.EINHEIT)) }.semantics { contentDescription = "Übung hinzufügen" },
             Alignment.Center,
         ) { LineIcon(Icons.PLUS, 20.dp, C.Leise) }
