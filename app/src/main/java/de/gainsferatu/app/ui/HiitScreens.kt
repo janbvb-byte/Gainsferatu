@@ -542,7 +542,7 @@ private fun Progress(run: HiitRun, phase: HiitPhase) {
 @Composable
 private fun MovingPicture(e: Exercise, now: Long, moving: Boolean) {
     val context: Context = LocalContext.current
-    val images = remember(e.id) { listOfNotNull(ExerciseImages.load(context, e.id, 1), ExerciseImages.load(context, e.id, 2)) }
+    val images = remember(ExerciseImages.picture(e)) { ExerciseImages.positions(context, e) }
     if (images.isEmpty()) {
         ExerciseThumb(e, 120.dp)
         return

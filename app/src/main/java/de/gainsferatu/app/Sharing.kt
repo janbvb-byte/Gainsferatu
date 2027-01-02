@@ -14,8 +14,6 @@ import android.view.PixelCopy
 import androidx.core.content.FileProvider
 import java.io.File
 
-private const val FEEDBACK_MAIL = "Jan.b.v.b@googlemail.com"
-
 /** Legt eine Datei zum Teilen an. Ältere Dateien mit gleichem Zweck werden vorher entfernt. */
 private fun shareFile(context: Context, prefix: String, name: String, write: (File) -> Unit): Uri {
     val dir = File(context.cacheDir, "teilen").apply { mkdirs() }
@@ -27,16 +25,16 @@ private fun shareFile(context: Context, prefix: String, name: String, write: (Fi
 
 object Feedback {
     /** Fotografiert das App-Fenster und öffnet eine fertige E-Mail mit dem Bild im Anhang. */
-    fun send(activity: Activity, screenName: String, onNoMailApp: () -> Unit) {
+    fun send(activity: Activity, to: String, screenName: String, onNoMailApp: () -> Unit) {
         val view = activity.window.decorView
         val bitmap = Bitmap.createBitmap(view.width.coerceAtLeast(1), view.height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
         PixelCopy.request(activity.window, bitmap, { result ->
             val image = bitmap.takeIf { result == PixelCopy.SUCCESS }
-            open(activity, screenName, image, onNoMailApp)
+            open(activity, to, screenName, image, onNoMailApp)
         }, Handler(Looper.getMainLooper()))
     }
 
-    internal fun intent(context: Context, screenName: String, screenshot: Bitmap?): Intent {
+    internal fun intent(context: Context, to: String, screenName: String, screenshot: Bitmap?): Intent {
         val body = buildString {
             append("Was ist das Problem?\n\n\n\n")
             append("---\n")
@@ -48,7 +46,7 @@ object Feedback {
         return Intent(Intent.ACTION_SEND).apply {
             // Der Selector beschränkt die Auswahl auf E-Mail-Apps, ACTION_SEND erlaubt den Anhang.
             selector = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:"))
-            putExtra(Intent.EXTRA_EMAIL, arrayOf(FEEDBACK_MAIL))
+            putExtra(Intent.EXTRA_EMAIL, arrayOf(to))
             putExtra(Intent.EXTRA_SUBJECT, "Gainsferatu: Problem in „$screenName“")
             putExtra(Intent.EXTRA_TEXT, body)
             if (screenshot != null) {
@@ -62,9 +60,9 @@ object Feedback {
         }
     }
 
-    private fun open(activity: Activity, screenName: String, screenshot: Bitmap?, onNoMailApp: () -> Unit) {
+    private fun open(activity: Activity, to: String, screenName: String, screenshot: Bitmap?, onNoMailApp: () -> Unit) {
         try {
-            activity.startActivity(intent(activity, screenName, screenshot))
+            activity.startActivity(intent(activity, to, screenName, screenshot))
         } catch (_: ActivityNotFoundException) {
             onNoMailApp()
         }

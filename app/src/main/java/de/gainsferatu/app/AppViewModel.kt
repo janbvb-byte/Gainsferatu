@@ -574,13 +574,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- Aufwärmen ----
 
-    fun setWarmupMinutes(minutes: Int) = settings { it.copy(warmupMin = minutes.coerceIn(WARMUP_MINUTES)) }
+    /** Die gerundeten Minuten bleiben für ältere Sicherungen und Uhren stehen. */
+    fun setWarmup(seconds: Int) = settings {
+        val length = seconds.coerceIn(WARMUP_SECONDS)
+        it.copy(warmupLength = length, warmupMin = (length + 59) / 60)
+    }
 
     /** Während die Zeit läuft, verschiebt sich auch ihr Ende. Gemerkt wird die neue Dauer. */
-    fun changeWarmup(minutes: Int) {
-        val before = data.settings.warmupMin
-        setWarmupMinutes(before + minutes)
-        changeRest((data.settings.warmupMin - before) * 60)
+    fun changeWarmup(seconds: Int) {
+        val before = data.settings.warmupSeconds
+        setWarmup(before + seconds)
+        changeRest(data.settings.warmupSeconds - before)
     }
 
     fun setWarmupKind(kind: WarmupKind) = settings { it.copy(warmupKind = kind) }
@@ -589,7 +593,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (running.session?.warmup?.startedAt != null) return
         settings { it.copy(warmup = true) }
         session { it.copy(warmup = Warmup(now())) }
-        startRest(data.settings.warmupMin * 60)
+        startRest(data.settings.warmupSeconds)
     }
 
     fun skipWarmup() {
@@ -1866,7 +1870,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         var watchGateway: (Application) -> WatchGateway = { WearGateway(it) }
 
         const val WARMUP_REST = 60
-        val WARMUP_MINUTES = 1..60
+        val WARMUP_SECONDS = 10..3600
         private const val DROPS = 2
         const val DROP = "Dropset"
         const val CHANGED = "Angepasst"

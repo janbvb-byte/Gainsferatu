@@ -7,5 +7,6 @@ class GainsferatuApp : Application() {
         super.onCreate()
         RestAlarm.createChannels(this)
         TrackService.createChannel(this)
+        UpdateJob.schedule(this)
     }
 }

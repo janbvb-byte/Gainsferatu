@@ -45,6 +45,7 @@ fun OptionsScreen(vm: AppViewModel, onExport: () -> Unit, onSaveFile: () -> Unit
             Segmented(RepMax.entries.map { it.label }, s.repMax.ordinal, background = C.Nacht) { i -> vm.settings { it.copy(repMax = RepMax.entries[i]) } }
             T("Geschätztes Gewicht für 1, 5 oder 10 Wiederholungen. Je mehr Wiederholungen der Satz hatte, desto gröber die Schätzung.", size = 15.sp, color = C.Leise)
         }
+        UpdateCard(vm)
         SoundCard(vm)
         FloatCard(onAllowFloat)
         Card {
@@ -110,9 +111,13 @@ fun OptionsScreen(vm: AppViewModel, onExport: () -> Unit, onSaveFile: () -> Unit
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Heading("E-Mail-Knopf am Rand")
             Segmented(listOf("An", "Aus"), if (s.mailButton) 0 else 1) { i -> vm.settings { it.copy(mailButton = i == 0) } }
+            if (s.mailButton) {
+                T(if (s.mailTo.isEmpty()) "Noch keine Adresse hinterlegt." else "Schreibt an ${s.mailTo}", size = 15.sp, color = C.Leise)
+                SmallButton(if (s.mailTo.isEmpty()) "Adresse eintragen" else "Adresse ändern", Modifier.fillMaxWidth()) { vm.sheet = { MailToSheet(vm) } }
+            }
         }
         SmallButton("Bildquellen", Modifier.fillMaxWidth()) { vm.open(Screen.ImageSources) }
-        T("Gainsferatu ${BuildConfig.VERSION_NAME}. Deine Daten bleiben auf deinem Gerät, bis du sie selbst teilst. Ins Internet geht die App nur, wenn du einen Plan per Link importierst.", size = 14.sp, color = C.Leise)
+        T("Gainsferatu ${BuildConfig.VERSION_NAME}. Deine Daten bleiben auf deinem Gerät, bis du sie selbst teilst. Ins Internet geht die App nur, um nach Updates zu sehen und wenn du einen Plan per Link importierst.", size = 14.sp, color = C.Leise)
     }
 }
 

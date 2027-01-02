@@ -39,17 +39,27 @@ fun WarmupScreen(vm: AppViewModel, s: ActiveSession) = Column(Modifier.fillMaxSi
                 T("Aufwärmen", size = 18.sp, color = C.Leise)
                 Num(clock(if (ends == null) 0 else restSeconds(ends, rememberNow()).coerceAtLeast(0)), size = 104.sp, weight = FontWeight.SemiBold)
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                SmallButton("−1 min", Modifier.weight(1f)) { vm.changeWarmup(-1) }
-                SmallButton("+1 min", Modifier.weight(1f)) { vm.changeWarmup(1) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("−1 min" to -60, "−10 s" to -10, "+10 s" to 10, "+1 min" to 60).forEach { (text, seconds) ->
+                    SmallButton(text, Modifier.weight(1f), padding = 6.dp) { vm.changeWarmup(seconds) }
+                }
             }
         } else {
             Title("Aufwärmen?", Modifier.padding(top = 12.dp))
-            NumberWheel(
-                settings.warmupMin.toDouble(), 1.0, AppViewModel.WARMUP_MINUTES.first.toDouble(), "Minuten", "Dauer", Modifier.fillMaxWidth(),
-                onStep = { vm.setWarmupMinutes(vm.data.settings.warmupMin + it) },
-                onType = { vm.setWarmupMinutes(it.roundToInt()) },
-            )
+            // Über 59 Sekunden hinaus läuft es in die nächste Minute.
+            val length = settings.warmupSeconds
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                NumberWheel(
+                    (length / 60).toDouble(), 1.0, 0.0, "Minuten", "Minuten", Modifier.weight(1f),
+                    onStep = { vm.setWarmup(vm.data.settings.warmupSeconds + it * 60) },
+                    onType = { vm.setWarmup(it.roundToInt() * 60 + vm.data.settings.warmupSeconds % 60) },
+                )
+                NumberWheel(
+                    (length % 60).toDouble(), 1.0, 0.0, "Sekunden", "Sekunden", Modifier.weight(1f),
+                    onStep = { vm.setWarmup(vm.data.settings.warmupSeconds + it) },
+                    onType = { vm.setWarmup(vm.data.settings.warmupSeconds / 60 * 60 + it.roundToInt().coerceAtMost(59)) },
+                )
+            }
         }
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             WarmupKind.entries.chunked(2).forEach { pair ->

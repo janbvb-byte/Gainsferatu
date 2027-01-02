@@ -320,9 +320,9 @@ private fun BoxScope.AskWarmup(warmup: WatchWarmup) {
     val top = Modifier.align(Alignment.TopCenter)
     T("Aufwärmen?", top.offset(y = 40.dp), 24f, weight = FontWeight.SemiBold)
     T(warmup.kind, top.offset(y = 78.dp).width(190.dp), 16f, F.Leise, min = 12f)
-    T("${warmup.minutes} min", top.offset(y = 98.dp), 16f, F.Leise)
+    T(warmup.seconds?.takeIf { it % 60 != 0 }?.let { clock(it * 1000L) } ?: "${warmup.minutes} min", top.offset(y = 98.dp), 16f, F.Leise)
     Round(if (Training.waiting) "…" else "Nein", "Nicht aufwärmen", Modifier.offset(32.dp, 134.dp).size(84.dp, 60.dp), F.Knopf) { Training.warmup(0) }
-    Round(if (Training.waiting) "…" else "Ja", "Aufwärmen starten", Modifier.offset(124.dp, 134.dp).size(84.dp, 60.dp), F.Rot) { Training.warmup(warmup.minutes * 60) }
+    Round(if (Training.waiting) "…" else "Ja", "Aufwärmen starten", Modifier.offset(124.dp, 134.dp).size(84.dp, 60.dp), F.Rot) { Training.warmup(warmup.seconds ?: (warmup.minutes * 60)) }
 }
 
 @Composable

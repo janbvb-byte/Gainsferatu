@@ -332,8 +332,12 @@ data class Settings(
     /** Was beim Aufwärmen zuletzt gewählt war. */
     val warmup: Boolean = true,
     val warmupMin: Int = 10,
+    /** Genaue Dauer in Sekunden. Bis 1.6.0 gab es nur ganze Minuten, dann ist das Feld leer. */
+    val warmupLength: Int? = null,
     val warmupKind: WarmupKind = WarmupKind.LAUFEN,
     val mailButton: Boolean = true,
+    /** Wohin der E-Mail-Knopf schreibt. Steht nur hier und nicht im Code, weil die APK öffentlich ist. */
+    val mailTo: String = "",
     /** Senkrechte Position des E-Mail-Knopfs, 0 oben bis 1 unten. */
     val mailButtonPos: Float = 0.24f,
     val coach: CoachLevel = CoachLevel.NORMAL,
@@ -356,7 +360,9 @@ data class Settings(
     val laneM: Int = 25,
     val packKg: Double = 0.0,
     val scale: ScaleProfile? = null,
-)
+) {
+    val warmupSeconds: Int get() = warmupLength ?: (warmupMin * 60)
+}
 
 @Serializable
 data class AppData(

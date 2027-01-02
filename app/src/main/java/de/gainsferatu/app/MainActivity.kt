@@ -116,10 +116,12 @@ class MainActivity : ComponentActivity() {
         vm.resumeTracking()
         vm.syncHealth()
         vm.scale.listen()
+        Updater.appShown(this)
     }
 
     override fun onStop() {
         RestAlarm.appVisible = false
+        Updater.appHidden()
         vm.scale.close()
         vm.running.session?.let { s ->
             val ends = s.restEndsAt ?: return@let
@@ -259,6 +261,7 @@ fun App(vm: AppViewModel, activity: ComponentActivity) {
                 MessageBar(vm, Modifier.align(Alignment.BottomCenter))
             }
             if (isTab) {
+                if (!vm.running.any) UpdateBar(vm)
                 vm.running.session?.let { RunningBar(vm, it) }
                 vm.running.live?.let { LiveBar(vm, it) }
                 TabBar(vm, screen)
@@ -269,8 +272,13 @@ fun App(vm: AppViewModel, activity: ComponentActivity) {
         vm.sheet?.let { sheet -> SheetHost({ vm.sheet = null }) { sheet() } }
         if (vm.data.settings.mailButton) {
             MailButton(vm) {
-                Feedback.send(activity, screen.title) {
-                    vm.message = Message("Keine E-Mail-App gefunden. Richte zum Beispiel Gmail ein.")
+                val to = vm.data.settings.mailTo
+                if (to.isEmpty()) {
+                    vm.sheet = { MailToSheet(vm) }
+                } else {
+                    Feedback.send(activity, to, screen.title) {
+                        vm.message = Message("Keine E-Mail-App gefunden. Richte zum Beispiel Gmail ein.")
+                    }
                 }
             }
         }

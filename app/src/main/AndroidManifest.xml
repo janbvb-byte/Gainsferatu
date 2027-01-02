@@ -32,8 +32,14 @@
     <uses-feature
         android:name="android.hardware.bluetooth_le"
         android:required="false" />
-    <!-- Nur für den Plan-Import per Link. -->
+    <!-- Für den Plan-Import per Link und für Updates. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Updates der App selbst. Ab Android 12 geht das ohne Nachfrage, wenn man die Quelle einmal erlaubt hat. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+    <!-- Damit die tägliche Suche einen Neustart übersteht. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <uses-permission android:name="android.permission.health.READ_STEPS" />
     <uses-permission android:name="android.permission.health.READ_TOTAL_CALORIES_BURNED" />
@@ -67,7 +73,8 @@
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="false"
-        android:theme="@style/Theme.Gainsferatu">
+        android:theme="@style/Theme.Gainsferatu"
+        android:usesCleartextTraffic="${cleartext}">
 
         <activity
             android:name=".MainActivity"
@@ -116,6 +123,15 @@
 
         <receiver
             android:name=".RestAlarmReceiver"
+            android:exported="false" />
+
+        <service
+            android:name=".UpdateJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <receiver
+            android:name=".UpdateReceiver"
             android:exported="false" />
 
         <service

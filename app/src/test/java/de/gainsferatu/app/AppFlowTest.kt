@@ -3,6 +3,7 @@ package de.gainsferatu.app
 import android.app.AlarmManager
 import android.app.Application
 import android.content.Intent
+import android.content.pm.PackageInstaller
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Looper
@@ -65,6 +66,7 @@ import de.gainsferatu.app.domain.HealthFeed
 import de.gainsferatu.app.domain.HealthSnapshot
 import de.gainsferatu.app.domain.HealthMerge
 import de.gainsferatu.app.domain.Rules
+import de.gainsferatu.app.domain.Release
 import de.gainsferatu.app.domain.ScaleGuest
 import de.gainsferatu.app.domain.ScaleReading
 import de.gainsferatu.app.domain.ScaleUser
@@ -80,6 +82,7 @@ import de.gainsferatu.app.ui.Screen
 import java.io.File
 import java.lang.reflect.Modifier
 import java.time.LocalDate
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -112,6 +115,8 @@ class AppFlowTest {
             FakeHealth.mayReadBody = true
             FakeHealth.feed = HealthFeed()
             AppViewModel.download = { AlphaPage.html() }
+            FakeUpdates.reset()
+            Updater.source = FakeUpdates
             // Die Fabrik für ViewModels hält sonst die Application des vorigen Tests fest.
             ViewModelProvider.AndroidViewModelFactory::class.java.declaredFields
                 .filter { Modifier.isStatic(it.modifiers) && it.type == ViewModelProvider.AndroidViewModelFactory::class.java }
@@ -497,8 +502,12 @@ class AppFlowTest {
         // Für diese fünf gibt es in der Quelle keine Zeichnung, sie zeigen das Muskelbild.
         val noPicture = setOf("band_brustdruecken", "band_schulterdruecken", "band_seitheben", "band_curls", "band_trizeps")
         assertEquals(noPicture, missing.map { it.id }.toSet())
+        // Jans eigene Übungen bekommen ihr Bild über den Namen, andere eigene behalten das Muskelbild.
+        val own = Exercise("eigene-1", "Sit up, gespreitz ", Equipment.KOERPERGEWICHT, listOf(Muscle.BAUCH), custom = true)
+        assertEquals(2, ExerciseImages.positions(app, own).size)
+        assertEquals(0, ExerciseImages.positions(app, own.copy(name = "Etwas anderes")).size)
         val single = vm.data.allExercises().filter { it.id !in noPicture && ExerciseImages.load(app, it.id, 2) == null }
-        assertEquals(setOf("plank", "wandsitz", "dead_hang", "ab_wheel"), single.map { it.id }.toSet())
+        assertEquals(setOf("plank", "wandsitz", "dead_hang", "ab_wheel", "seitstuetz"), single.map { it.id }.toSet())
 
         rule.runOnUiThread { vm.open(Screen.ExerciseInfo("bankdruecken")) }
         rule.onNodeWithContentDescription("Bankdrücken, Position 2 von 2").assertExists()
@@ -549,13 +558,19 @@ class AppFlowTest {
 
     @Test
     fun `E-Mail-Knopf oeffnet E-Mail mit Screenshot`() {
+        // Ohne Adresse fragt er einmal danach.
+        tapIcon("Problem per E-Mail melden")
+        rule.onNodeWithContentDescription("E-Mail-Adresse").performTextInput("test@example.org")
+        shot("120-mail-adresse")
+        tap("Speichern")
+        assertNull(shadowOf(app).nextStartedActivity)
         tapIcon("Problem per E-Mail melden")
         rule.waitForIdle()
         shadowOf(Looper.getMainLooper()).idle()
         val intent = shadowOf(app).nextStartedActivity
         assertEquals(Intent.ACTION_SEND, intent.action)
         assertEquals("mailto", intent.selector!!.data!!.scheme)
-        assertEquals(listOf("Jan.b.v.b@googlemail.com"), intent.getStringArrayExtra(Intent.EXTRA_EMAIL)!!.toList())
+        assertEquals(listOf("test@example.org"), intent.getStringArrayExtra(Intent.EXTRA_EMAIL)!!.toList())
         assertEquals("Gainsferatu: Problem in „Training“", intent.getStringExtra(Intent.EXTRA_SUBJECT))
         assertTrue(intent.getStringExtra(Intent.EXTRA_TEXT)!!.contains("App-Version: ${BuildConfig.VERSION_NAME}"))
         @Suppress("DEPRECATION")
@@ -1599,19 +1614,29 @@ class AppFlowTest {
     fun `Aufwaermen laeuft als Zeit herunter und merkt sich Dauer und Geraet`() {
         load()
         startWithWarmup()
-        rule.onNodeWithContentDescription("Dauer").assertIsDisplayed()
-        repeat(2) { tapIcon("Dauer erhöhen") }
+        rule.onNodeWithContentDescription("Minuten").assertIsDisplayed()
+        // 10:00, zurück auf 9:59 geht über die Minuten, dann zweimal hoch über die volle Minute.
+        tapIcon("Minuten verringern")
+        rule.runOnUiThread { vm.setWarmup(9 * 60 + 59) }
+        repeat(2) { tapIcon("Sekunden erhöhen") }
+        assertEquals(601, vm.data.settings.warmupSeconds)
+        repeat(2) { tapIcon("Minuten erhöhen") }
+        repeat(36) { tapIcon("Sekunden erhöhen") }
+        assertEquals(12 * 60 + 37, vm.data.settings.warmupSeconds)
+        shot("109-aufwaermen-sekunden")
         tap("Rudermaschine")
         val from = System.currentTimeMillis()
         tap("Ja, Zeit starten")
         shot("110-aufwaermen-laeuft")
-        assertTrue(vm.running.session!!.restEndsAt!! - from in 719_000L..725_000L)
+        assertTrue(vm.running.session!!.restEndsAt!! - from in 756_000L..762_000L)
         val alarms = shadowOf(app.getSystemService(AlarmManager::class.java))
         assertEquals(vm.running.session!!.restEndsAt, alarms.peekNextScheduledAlarm()!!.triggerAtMs)
         val before = vm.running.session!!.restEndsAt!!
         tap("−1 min")
         assertEquals(before - 60_000, vm.running.session!!.restEndsAt!!)
-        assertEquals(11, vm.data.settings.warmupMin)
+        tap("+10 s")
+        assertEquals(before - 50_000, vm.running.session!!.restEndsAt!!)
+        assertEquals(11 * 60 + 47, vm.data.settings.warmupSeconds)
         rule.runOnUiThread { vm.back() }
         shot("111-leiste-aufwaermen")
         rule.runOnUiThread { vm.openWorkout() }
@@ -1625,9 +1650,82 @@ class AppFlowTest {
         rule.runOnUiThread { vm.discardSession() }
         startWithWarmup()
         assertEquals("Rudermaschine", vm.data.settings.warmupKind.label)
-        assertEquals(11, vm.data.settings.warmupMin)
+        assertEquals(11 * 60 + 47, vm.data.settings.warmupSeconds)
         shot("112-aufwaermen-gemerkt")
     }
+
+    @Test
+    fun `Neue Version wird geladen, angeboten und nicht mitten im Training installiert`() {
+        wifi()
+        fun settle() = rule.waitUntil(10_000) { Updater.state.let { it !is UpdateState.Loading && it !is UpdateState.Checking } }
+        // Nichts Neues
+        rule.runOnUiThread { vm.open(Screen.Options) }
+        rule.onNodeWithText("Jetzt nachsehen").performScrollTo().performClick()
+        settle()
+        rule.onNodeWithText("Du hast die neueste Version", substring = true).assertExists()
+
+        FakeUpdates.offer(BuildConfig.VERSION_CODE + 1, "9.9.9")
+        runBlocking { Updater.check(app, byHand = true).join() }
+        rule.waitForIdle()
+        val ready = Updater.state as UpdateState.Ready
+        assertEquals("9.9.9", ready.release.versionName)
+        assertTrue(ready.file.exists())
+        shot("121-update-einstellungen")
+        rule.runOnUiThread { vm.tab(Screen.Training) }
+        rule.onNodeWithText("Version 9.9.9 ist da").assertIsDisplayed()
+        shot("122-update-leiste")
+        // Ein zweites Nachsehen lädt nicht noch einmal.
+        runBlocking { Updater.check(app, byHand = false).join() }
+        assertEquals(1, FakeUpdates.loads)
+
+        // Ohne Erlaubnis erklärt die App erst, was zu tun ist.
+        tap("Installieren")
+        rule.onNodeWithText("Darf Gainsferatu sich aktualisieren?").assertIsDisplayed()
+        shot("123-update-erlauben")
+        rule.runOnUiThread { vm.sheet = null }
+
+        // Offene App oder laufendes Training: nicht anfassen.
+        shadowOf(app.packageManager).setCanRequestPackageInstalls(true)
+        assertFalse(runBlocking { Updater.background(app) })
+        assertTrue(Updater.state is UpdateState.Ready)
+        RestAlarm.appVisible = false
+        assertTrue(Updater.quiet(app))
+        startFirst()
+        vm.flush()
+        assertFalse(Updater.quiet(app))
+        rule.onNodeWithText("Version 9.9.9 ist da").assertDoesNotExist()
+        rule.runOnUiThread { vm.discardSession() }
+        vm.flush()
+
+        assertTrue(runBlocking { Updater.background(app) })
+        assertTrue(Updater.state is UpdateState.Installing)
+        assertEquals(1, app.packageManager.packageInstaller.mySessions.size)
+        // Android will doch gefragt werden: Die Datei bleibt für den Knopf liegen.
+        Updater.result(app, Intent().putExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_PENDING_USER_ACTION))
+        rule.waitUntil(10_000) { Updater.state is UpdateState.Ready }
+        assertEquals(1, FakeUpdates.loads)
+    }
+
+    @Test
+    fun `Beschaedigtes Update wird verworfen und ohne Netz bleibt es still`() {
+        FakeUpdates.offer(BuildConfig.VERSION_CODE + 1, "9.9.9")
+        // Im Mobilfunknetz bleibt es beim Hinweis.
+        runBlocking { Updater.check(app, byHand = false).join() }
+        assertTrue(Updater.state is UpdateState.Available)
+        wifi()
+        FakeUpdates.broken = true
+        runBlocking { Updater.check(app, byHand = true).join() }
+        assertTrue((Updater.state as UpdateState.Failed).text.contains("beschädigt"))
+        assertTrue(File(app.filesDir, "update").listFiles()!!.isEmpty())
+        FakeUpdates.release = null
+        runBlocking { Updater.check(app, byHand = false).join() }
+        assertEquals(UpdateState.None(), Updater.state)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun wifi() = shadowOf(app.getSystemService(android.net.ConnectivityManager::class.java)).setActiveNetworkInfo(
+        org.robolectric.shadows.ShadowNetworkInfo.newInstance(android.net.NetworkInfo.DetailedState.CONNECTED, android.net.ConnectivityManager.TYPE_WIFI, 0, true, android.net.NetworkInfo.State.CONNECTED),
+    )
 
     private fun startWithWarmup() {
         rule.runOnUiThread { vm.start(vm.data.standardPlan!!, vm.data.standardPlan!!.days[0], false, null) }
@@ -1961,5 +2059,36 @@ internal object FakeHealth : HealthGateway {
             mayReadBody = mayReadBody,
             feed = feed,
         )
+    }
+}
+
+/** Öffentliches Repo ohne Netz. */
+private object FakeUpdates : UpdateSource {
+    var release: String? = null
+    var broken = false
+    var loads = 0
+    private val apk = ByteArray(200_000) { it.toByte() }
+
+    fun reset() {
+        release = null
+        broken = false
+        loads = 0
+        offer(BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME)
+        Updater.state = UpdateState.None()
+    }
+
+    fun offer(code: Int, name: String) {
+        val file = File.createTempFile("apk", null).apply { writeBytes(apk) }
+        release = """{"versionCode":$code,"versionName":"$name","apk":"apk/neu.apk","size":${apk.size},"sha256":"${Release.hash(file)}","notes":["Erste Neuerung","Zweite Neuerung"],"spaeter":1}"""
+        file.delete()
+    }
+
+    override fun text(url: String) = release ?: throw java.io.IOException("kein Netz")
+
+    override fun file(url: String, file: File, progress: (Long) -> Unit) {
+        assertEquals("https://raw.githubusercontent.com/janbvb-byte/Gainsferatur-App/main/apk/neu.apk", url)
+        loads++
+        file.writeBytes(if (broken) apk.copyOf(100) else apk)
+        progress(file.length())
     }
 }
